@@ -44,7 +44,7 @@ final class RenderLoop {
     private int homeWidth,homeHeight;
     private float aspect=1;
     private boolean visible=true;
-    private boolean backdropCovered;
+    private boolean backdropCovered,displaySuspended;
     private boolean stateReported;
     private long clockToken,seenClockToken;
     private long modeChangedAt=SystemClock.uptimeMillis();
@@ -137,7 +137,14 @@ final class RenderLoop {
         if(vivo!=null&&(mode!=next||lightSnapshot)){vivo.transition(next,animate,vivoDarkWallpaper?.76f:1f,vivoAodMask);vivo.visible(renderingVisible());}
         mode=next;updateCosmicLifecycle();if(textureMotion!=null){textureMotion.change(next,animate);textureMotion.pause(next==0&&!renderingVisible());}if(motion!=null){if(frameMotion!=null){frameMotion.change(next,motion);if(!animate)frameMotion.finish();if(!renderingVisible())frameMotion.pause(true);}motion.change(next);if(!animate)motion.finish();if(!renderingVisible())motion.pause(true);}schedule();
     });}
-    private boolean renderingVisible(){return visible&&!backdropCovered;}
+    private boolean renderingVisible(){return visible&&!backdropCovered&&!displaySuspended;}
+    void displaySuspended(boolean value){handler.post(()->{
+        if(displaySuspended==value)return;
+        if(value&&renderingVisible()){
+            finishAwakePose();render(System.nanoTime());
+        }
+        displaySuspended=value;updateRenderActivity();
+    });}
     void backdrop(boolean covered){handler.post(()->{if(preview||backdropCovered==covered)return;backdropCovered=covered;updateRenderActivity();});}
     void visible(boolean value){handler.post(()->{if(visible==value)return;visible=value;updateRenderActivity();});}
     private void updateRenderActivity(){

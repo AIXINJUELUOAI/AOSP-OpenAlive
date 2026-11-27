@@ -11,24 +11,32 @@ public final class CleanWallpaper extends WallpaperService {
     final class SceneEngine extends Engine implements SceneChannel.Listener {
         RenderLoop renderer;
         boolean ambient;
+        boolean aosp;
+        int alwaysOn=-1,lastScene=1;
+        final android.os.Handler platformHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+        final Runnable reconcile=()->{update();refreshVisibility();};
+        private void recheck(){
+            platformHandler.removeCallbacks(reconcile);
+            for(int delay:new int[]{100,300,600,1000})platformHandler.postDelayed(reconcile,delay);
+        }
         final SceneState scenesState=new SceneState();
         boolean regionObserverRegistered,receivedLayout;
         boolean wallpaperVisible,renderVisible;
         int lastDisplayState=android.view.Display.STATE_UNKNOWN;
         boolean dimObserverRegistered;
         final android.database.ContentObserver dimSetting=new android.database.ContentObserver(new android.os.Handler(android.os.Looper.getMainLooper())){
-            @Override public void onChange(boolean selfChange){readWallpaperDim();}
+            @Override public void onChange(boolean selfChange){readWallpaperDim();update();refreshVisibility();}
         };
         android.hardware.display.DisplayManager displayManager;
         final android.hardware.display.DisplayManager.DisplayListener displays=new android.hardware.display.DisplayManager.DisplayListener(){
             public void onDisplayAdded(int id){refreshVisibility();}
             public void onDisplayRemoved(int id){refreshVisibility();}
-            public void onDisplayChanged(int id){if(id==engineDisplayId())refreshVisibility();}
+            public void onDisplayChanged(int id){if(id==engineDisplayId()){update();refreshVisibility();}}
         };
         final android.database.ContentObserver area=new android.database.ContentObserver(new android.os.Handler(android.os.Looper.getMainLooper())){
             @Override public void onChange(boolean selfChange){readOfficialRegion();}
         };
-        final BroadcastReceiver state=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent intent){if(Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction()))readWallpaperDim();update();refreshVisibility();}};
+        final BroadcastReceiver state=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent intent){if(Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction()))readWallpaperDim();update();refreshVisibility();if(aosp)recheck();}};
         final BroadcastReceiver scenes=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent intent){
             if(isPreview())return;
             if(ColorOsBridge.ACTION_LAYOUT.equals(intent.getAction())){
@@ -42,9 +50,10 @@ public final class CleanWallpaper extends WallpaperService {
             if(next>=0&&next<=2)scene(next,intent.getBooleanExtra("animate",true),intent.getLongExtra("time",android.os.SystemClock.uptimeMillis()),intent.getIntExtra("phase",0),intent.getLongExtra("clock_wake",0),intent.getFloatExtra("vivo_night_level",Float.NaN),intent.getFloatExtra("vivo_aod_mask",Float.NaN));
         }};
         @Override public void onCreate(SurfaceHolder holder){
-            super.onCreate(holder);renderer=new RenderLoop(CleanWallpaper.this,isPreview()?SceneOptions.DRAFT:SceneOptions.APPLIED);
+            super.onCreate(holder);aosp=!RootBridge.colorOs(CleanWallpaper.this);renderer=new RenderLoop(CleanWallpaper.this,isPreview()?SceneOptions.DRAFT:SceneOptions.APPLIED);
             readWallpaperDim();
-            try{getContentResolver().registerContentObserver(android.provider.Settings.Secure.getUriFor("oplus_customize_settings_dark_wallpaper"),false,dimSetting);dimObserverRegistered=true;}
+            try{getContentResolver().registerContentObserver(android.provider.Settings.Secure.getUriFor("oplus_customize_settings_dark_wallpaper"),false,dimSetting);dimObserverRegistered=true;
+                if(aosp)getContentResolver().registerContentObserver(android.provider.Settings.Secure.getUriFor("doze_always_on"),false,dimSetting);}
             catch(RuntimeException error){android.util.Log.w("AliveClean","Wallpaper dim observer unavailable",error);}
             renderer.visible(false);
             displayManager=getSystemService(android.hardware.display.DisplayManager.class);
@@ -98,7 +107,15 @@ public final class CleanWallpaper extends WallpaperService {
                 if(region!=null)renderer.aodRegion(region,display.getDisplayId());
             }catch(RuntimeException error){android.util.Log.w("AliveClean","AOD region unavailable",error);}
         }
-        private void update(){KeyguardManager k=getSystemService(KeyguardManager.class);renderer.mode(isPreview()?1:scenesState.fallback(ambient,k.isKeyguardLocked()));}
+        private void update(){
+            KeyguardManager keyguard=getSystemService(KeyguardManager.class);
+            if(!aosp){renderer.mode(isPreview()?1:scenesState.fallback(ambient,keyguard.isKeyguardLocked()));return;}
+            try{alwaysOn=android.provider.Settings.Secure.getInt(getContentResolver(),"doze_always_on",-1);}
+            catch(RuntimeException unknown){alwaysOn=-1;}
+            boolean interactive=getSystemService(android.os.PowerManager.class).isInteractive();
+            int next=AospScenePolicy.target(isPreview(),alwaysOn,interactive,ambient,keyguard.isKeyguardLocked());
+            renderer.mode(next,AospScenePolicy.animate(alwaysOn,lastScene,next));lastScene=next;
+        }
         private void readWallpaperDim(){
             boolean night=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
             boolean dim=false;
@@ -111,16 +128,24 @@ public final class CleanWallpaper extends WallpaperService {
             android.view.Display display=engineDisplay();
             int state=display==null?android.view.Display.STATE_UNKNOWN:display.getState();
             boolean next=wallpaperVisible&&state!=android.view.Display.STATE_UNKNOWN&&state!=android.view.Display.STATE_OFF;
+            if(aosp){
+                boolean interactive=getSystemService(android.os.PowerManager.class).isInteractive();
+                next=AospScenePolicy.drawable(isPreview(),alwaysOn,wallpaperVisible,interactive,ambient,
+                    state==android.view.Display.STATE_ON,
+                    state==android.view.Display.STATE_DOZE||state==android.view.Display.STATE_DOZE_SUSPEND);
+                renderer.displaySuspended(state==android.view.Display.STATE_DOZE_SUSPEND);
+            }
             boolean displayChanged=state!=lastDisplayState;
             lastDisplayState=state;
             if(next!=renderVisible){renderVisible=next;renderer.visible(next);}
             else if(next&&displayChanged)renderer.resumeDisplay();
         }
-        @Override public void onVisibilityChanged(boolean visible){{if(Diagnostics.TRACE)android.util.Log.i("AliveClean","Wallpaper visible="+visible);}wallpaperVisible=visible;if(visible)update();refreshVisibility();}
+        @Override public void onVisibilityChanged(boolean visible){{if(Diagnostics.TRACE)android.util.Log.i("AliveClean","Wallpaper visible="+visible);}wallpaperVisible=visible;if(visible)update();refreshVisibility();if(aosp&&visible)recheck();}
         // Framework @SystemApi callback: absent from the public SDK's stubs.
         public void onAmbientModeChanged(boolean inAmbientMode,long duration){ambient=inAmbientMode;{if(Diagnostics.TRACE)android.util.Log.i("AliveClean","Ambient="+ambient);}update();refreshVisibility();}
         @Override public Bundle onCommand(String action,int x,int y,int z,Bundle extras,boolean resultRequested){
             {if(Diagnostics.TRACE)android.util.Log.i("AliveClean","Wallpaper command="+action+" authority="+scenesState.authoritative());}
+            if(aosp){update();refreshVisibility();return super.onCommand(action,x,y,z,extras,resultRequested);}
             if(scenesState.authoritative())return super.onCommand(action,x,y,z,extras,resultRequested);
             boolean animate=extras==null||!extras.getBoolean("action_alive_animator_end",false);
             if("action_alive_aod".equals(action)){ambient=true;renderer.mode(0,animate);}
@@ -133,6 +158,6 @@ public final class CleanWallpaper extends WallpaperService {
             if(renderer!=null&&frame.width()>0&&frame.height()>0)renderer.touch(event.getActionMasked(),event.getX()/frame.width(),event.getY()/frame.height());
         }
         @Override public void onSurfaceDestroyed(SurfaceHolder h){renderer.detach();super.onSurfaceDestroyed(h);}
-        @Override public void onDestroy(){SceneChannel.remove(this);displayManager.unregisterDisplayListener(displays);unregisterReceiver(state);unregisterReceiver(scenes);if(regionObserverRegistered)getContentResolver().unregisterContentObserver(area);if(dimObserverRegistered)getContentResolver().unregisterContentObserver(dimSetting);renderer.close();super.onDestroy();}
+        @Override public void onDestroy(){platformHandler.removeCallbacksAndMessages(null);SceneChannel.remove(this);displayManager.unregisterDisplayListener(displays);unregisterReceiver(state);unregisterReceiver(scenes);if(regionObserverRegistered)getContentResolver().unregisterContentObserver(area);if(dimObserverRegistered)getContentResolver().unregisterContentObserver(dimSetting);renderer.close();super.onDestroy();}
     }
 }

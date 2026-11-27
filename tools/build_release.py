@@ -54,8 +54,16 @@ for library in ort_native:
         if struct.unpack_from('<I',data,offset)[0]==1 and struct.unpack_from('<Q',data,offset+48)[0]<16384:
             raise ValueError('Native runtime must support 16 KB pages: '+library.name)
 
-for script in ['check_layout.py','check_wallpaper_picker.py','check_clock_scope.py','check_xiaomi_assets.py','check_xiaomi_desktop.py','check_xiaomi_aod_density.py','check_unlock_handoff.py','check_fingerprint_clock.py','check_fingerprint_clock_mask.py']:run(sys.executable,ROOT/'tools'/script)
-if WIN:
+for script in ['check_layout.py','check_aosp_platform.py','check_wallpaper_picker.py','check_clock_scope.py','check_xiaomi_assets.py','check_xiaomi_desktop.py','check_xiaomi_aod_density.py','check_unlock_handoff.py','check_fingerprint_clock.py','check_fingerprint_clock_mask.py']:run(sys.executable,ROOT/'tools'/script)
+cargo=os.environ.get('CARGO') or shutil.which('cargo')
+if WIN and cargo:
+    ndk=Path(os.environ.get('ANDROID_NDK_HOME',str(SDK/'ndk/29.0.14206865')))
+    linker=ndk/'toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android28-clang.cmd'
+    env={**os.environ,'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER':str(linker)}
+    # Native Windows validation type-checks host tests without requiring a separate MSVC/MinGW SDK.
+    run(cargo,'check','--tests','--locked',env=env)
+    run(cargo,'build','--locked','--release','--target','aarch64-linux-android',env=env)
+elif WIN:
     linux='/mnt/'+ROOT.drive[0].lower()+ROOT.as_posix()[2:]
     # Local Windows builds use the existing WSL NDK; CI builds directly on Linux.
     import shlex

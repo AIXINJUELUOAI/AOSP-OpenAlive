@@ -22,7 +22,7 @@ python3 tools/build_release.py
 
 未配置签名时会创建本地开发密钥。正式构建使用 `OPENALIVE_KEYSTORE`、`OPENALIVE_STORE_PASSWORD`、`OPENALIVE_KEY_ALIAS`（默认 `development`）；密钥不会进入仓库。GitHub 工作流通过仓库 Secrets 注入同一把密钥，方便覆盖安装。
 
-本机未显式设置 `OPENALIVE_KEYSTORE` 时，脚本优先读取用户目录 `.openalive-signing/signing.json` 的 `keystore`、`alias`、`password`。该目录位于仓库外，仅当前用户和 SYSTEM 可读；无需把密码写入构建命令。Windows 构建使用 JDK/Android SDK 处理资源与 Java，自动调用默认 WSL 的 `~/.cargo/bin/cargo` 和 `~/android-ndk-r29` 编译 Rust。
+本机未显式设置 `OPENALIVE_KEYSTORE` 时，脚本优先读取用户目录 `.openalive-signing/signing.json` 的 `keystore`、`alias`、`password`。该目录位于仓库外，仅当前用户和 SYSTEM 可读；无需把密码写入构建命令。Windows 构建使用 JDK/Android SDK 处理资源与 Java。指定 `CARGO` 或 PATH 中已有 Cargo 时，使用本地 Rust 与 `ANDROID_NDK_HOME` 中的 NDK，执行 Rust 测试编译检查和 Android release 构建；该路径不执行主机 Rust 测试。未找到本地 Cargo 时，沿用默认 WSL 的 `~/.cargo/bin/cargo` 和 `~/android-ndk-r29`，执行测试并编译 Rust。
 
 Vivo 主体分割离线运行：固定的 U2NetP 模型位于 `app/assets/vivo/models/`，ONNX Runtime Android 的 Java 与 arm64 原生库位于 `vendor/onnxruntime/`。构建校验来源清单中的 SHA-256、原生库 16 KB 页对齐，并打包许可证；用户图片不上传到服务端。
 

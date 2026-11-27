@@ -9,10 +9,21 @@ public final class CleanHooks implements IXposedHookLoadPackage {
     private static boolean ambientHooked;
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam p){
         if("com.android.systemui".equals(p.packageName))ModuleActivationHook.install();
-        if("com.oplus.wallpapers".equals(p.packageName))NativeClockApplyPolicy.install(p.classLoader);
-        if("com.android.systemui".equals(p.packageName)||"com.oplus.wallpapers".equals(p.packageName))
+        if("com.oplus.wallpapers".equals(p.packageName)){
+            NativeClockApplyPolicy.install(p.classLoader);
             ColorOsNativeClockFonts.install(p.classLoader);
+            return;
+        }
         if(!"android".equals(p.packageName)&&!"com.android.systemui".equals(p.packageName))return;
+        if(XposedHelpers.findClassIfExists("com.oplus.systemui.aod.display.SmoothTransitionController",p.classLoader)==null
+                &&XposedHelpers.findClassIfExists("com.android.server.pm.IPackageManagerBase",p.classLoader)==null){
+            if("android".equals(p.packageName)){
+                AospAmbientAccess.install(p.classLoader);
+                AospWallpaperAccess.install(p.classLoader,XposedBridge::log);
+            }else AospSystemUi.install(p.classLoader);
+            return;
+        }
+        if("com.android.systemui".equals(p.packageName))ColorOsNativeClockFonts.install(p.classLoader);
         if(!ambientHooked){
             XposedHelpers.findAndHookMethod(WallpaperInfo.class,"supportsAmbientMode",new XC_MethodHook(){@Override protected void afterHookedMethod(MethodHookParam call){WallpaperInfo info=(WallpaperInfo)call.thisObject;if("org.aliveclean".equals(info.getPackageName()))call.setResult(true);}});
             ambientHooked=true;

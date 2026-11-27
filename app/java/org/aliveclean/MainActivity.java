@@ -86,7 +86,7 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
             previousWallpaperId=manager.getWallpaperId(WallpaperManager.FLAG_SYSTEM);
             previousLockId=manager.getWallpaperId(WallpaperManager.FLAG_LOCK);
             awaitingApply=true;
-            pickerResultReliable=WallpaperPicker.open(this,new ComponentName(this,CleanWallpaper.class),20);
+            pickerResultReliable=AospWallpaperApplyActivity.open(this,new ComponentName(this,CleanWallpaper.class),20);
         }catch(RuntimeException e){awaitingApply=false;android.util.Log.e("AliveClean","Wallpaper picker failed",e);toast("无法打开壁纸应用页面："+e.getMessage());}
     }
 
@@ -101,7 +101,7 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
             SceneProvider.changed(this);
             if(chosen.aod>=0){
                 prepareAod();
-                if(chosen.aod==1&&!SceneChannel.hasClockHost())
+                if(chosen.aod==1&&RootBridge.colorOs(this)&&!SceneChannel.hasClockHost())
                     toast("壁纸已应用，息屏时钟正在连接");
             }else toast("壁纸已应用");
         }else toast("设置保存失败，请重试");

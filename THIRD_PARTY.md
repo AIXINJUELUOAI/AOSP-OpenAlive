@@ -34,3 +34,7 @@ Xposed API 82 仅用于编译，不打进 APK；运行时由 LSPosed 提供。
 - `app/assets/branding/`、`app/res/drawable/ic_xiaomi_official.xml`：小米官网的 MI 标识，保留官方路径与颜色；原始 SVG、网址及 SHA-256 见 `branding/`。商标与图形权利归原权利人。
 - `vendor/onnxruntime/`：Microsoft ONNX Runtime Android 1.23.2 的 Java 类和 arm64 原生库，采用 MIT；原始发行来源和 SHA-256 见 `source.json`，许可证与第三方声明随 APK 一同打包至 `assets/licenses/onnxruntime/`。
 - `app/assets/vivo/models/u2netp.onnx`：rembg 发布的 U2NetP ONNX 模型，原项目为 U-2-Net，其项目采用 Apache-2.0 并提供预训练权重链接。模型未修改；来源、固定版本的上游校验依据和 SHA-256 见同目录 `source.json`，原项目许可证一并保留。
+
+## 类原生系统接入
+
+`AospAmbientAccess`、`AospSystemUi` 与 `AospWallpaperAccess` 改编自 NativeComplements 的 `163e5c9`，采用 Apache-2.0。完整许可证及来源说明随 APK 保留于 `assets/licenses/nativecomplements/`。

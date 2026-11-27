@@ -7,7 +7,11 @@ import org.json.JSONObject;
 
 /** Invoke only after a user applies this wallpaper. Never execute shell text from a preference. */
 final class RootBridge {
+    static boolean colorOs(Context context){
+        return context.getPackageManager().resolveContentProvider("com.oplus.aod.AodMachineHelperProvider",0)!=null;
+    }
     static void allowClockStartup(Context context)throws Exception {
+        if(!colorOs(context))return;
         if(android.os.Process.myUid()/100000!=0)throw new IOException("Clock startup setup supports only the primary user");
         String command="CLASSPATH="+quote(context.getApplicationInfo().sourceDir)
                 +" /system/bin/app_process /system/bin org.aliveclean.PlatformApply clock-startup";
@@ -31,6 +35,7 @@ final class RootBridge {
     }
 
     static String prepareAod(Context context)throws Exception {
+        if(!colorOs(context))return "壁纸已应用，息屏效果跟随系统的常亮显示设置";
         if(android.os.Process.myUid()/100000!=0)throw new IOException("目前仅支持主用户的 ColorOS 息屏配置");
         if(context.getPackageManager().resolveContentProvider("com.oplus.aod.AodMachineHelperProvider",0)==null)throw new IOException("此系统未提供已适配的 ColorOS 息屏接口，请在系统设置中配置");
         String apk=context.getApplicationInfo().sourceDir;
