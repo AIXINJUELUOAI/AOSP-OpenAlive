@@ -497,3 +497,43 @@ assert _service.get(_a+'directBootAware')=='true'
 assert _receiver.get(_a+'directBootAware')=='true' and _receiver.get(_a+'exported')=='false'
 assert _manifest.find('application').get(_a+'defaultToDeviceProtectedStorage') is None
 print('DIRECT_BOOT_MANIFEST_OK')
+
+
+# LOS24 / PixelUI QPR2 have a private getter instead of the setter used above.
+getter_sources={
+'com/android/systemui/statusbar/NotificationShadeDepthController.java':"""package com.android.systemui.statusbar;public class NotificationShadeDepthController {
+ public com.android.systemui.wallpapers.domain.interactor.WallpaperInteractor wallpaperInteractor=new com.android.systemui.wallpapers.domain.interactor.WallpaperInteractor();
+ public boolean wallpaperSupportsAmbientMode=true;public float prevDozeAmount=.8f;
+ private float getNewWakeBlurRadius(float radius){return radius;}private void updateWakeBlurRadius(float radius){}
+}""",
+'org/aliveclean/AospDozeGetterTest.java':"""package org.aliveclean;
+import de.robv.android.xposed.*;import java.lang.reflect.*;import java.util.*;import com.android.systemui.statusbar.*;
+public class AospDozeGetterTest {
+ static int checks;static void check(boolean b){checks++;if(!b)throw new AssertionError("getter "+checks);}
+ static Method radius;static NotificationShadeDepthController depth=new NotificationShadeDepthController();
+ static Object value(Throwable error)throws Throwable {
+  XC_MethodHook.MethodHookParam p=XposedBridge.before(radius,depth,25f);XposedBridge.finish(p,25f,error);
+  check(p.hasThrowable()==(error!=null));return p.getResult();
+ }
+ public static void main(String[] args)throws Throwable {
+  AospSystemUi.Access access=new AospSystemUi.Access();List<String> logs=new ArrayList<>();
+  AospDozeBlur.install(AospDozeGetterTest.class.getClassLoader(),access,logs::add);
+  check(XposedBridge.hooks.size()==1);check(logs.get(0).endsWith("installed"));
+  radius=NotificationShadeDepthController.class.getDeclaredMethod("getNewWakeBlurRadius",float.class);
+  check(value(null).equals(0f));access.own=false;check(value(null).equals(25f));
+  access.ambientOwn=true;check(value(null).equals(0f));access.ambientOwn=false;access.own=true;
+  depth.prevDozeAmount=0;check(value(null).equals(25f));depth.prevDozeAmount=.8f;
+  depth.wallpaperSupportsAmbientMode=false;check(value(null).equals(25f));depth.wallpaperSupportsAmbientMode=true;
+  check(value(new Error("native")).equals(25f));
+  XposedBridge.hooks.clear();XposedBridge.calls=0;XposedBridge.failHook=1;
+  AospDozeBlur.install(AospDozeGetterTest.class.getClassLoader(),access,logs::add);check(XposedBridge.hooks.isEmpty());
+  XposedBridge.failHook=-1;XposedBridge.allowDeopt=false;
+  AospDozeBlur.install(AospDozeGetterTest.class.getClassLoader(),access,logs::add);check(XposedBridge.hooks.isEmpty());
+  System.out.println("LOS24_QPR2_DOZE_GETTER_OK checks="+checks);
+ }
+}"""}
+getter_paths=[]
+for name,source in getter_sources.items():
+ p=OUT/'getter-src'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(source,encoding='utf-8');getter_paths.append(p)
+subprocess.run([str(JDK/('javac'+EXE)),'-encoding','UTF-8','-source','8','-target','8','-cp',str(classes),'-d',str(classes),*map(str,getter_paths)],check=True)
+subprocess.run([str(JDK/('java'+EXE)),'-cp',str(classes),'org.aliveclean.AospDozeGetterTest'],check=True)

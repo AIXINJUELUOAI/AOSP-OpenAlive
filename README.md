@@ -1,27 +1,21 @@
-# OpenAlive
+# AOSP OpenAlive
 
-当前 `codex/aosp-adaptation` 分支增加 Android 17 类原生系统接入，测试版本为 `0.4.44-aosp-test5`。接入原生壁纸应用、选中组件的 ambient 能力和系统 AOD／锁屏／桌面状态；CleanWallpaper 场景新增亮灭屏首帧交接、定向 doze 模糊处理和交接期间的装饰光圈／内容避让。仅在本用户、主显示、选中 OpenAlive 且系统 AOD 开启时参与，失败和状态变化时恢复原生。小米独立引擎的动画交接、ColorOS 锁屏编辑器的扩展时钟字体尚未接入 AOSP；息屏／锁屏／桌面时钟均由系统负责。AOSP 照片和动态壁纸（含“白”）的息屏中心恢复到屏高 45%，照片取色在真实首帧提交后发布；手动应用时按本用户与当前桌面壁纸校验后走系统莫奈回调。CleanWallpaper 的当前配置及所需私有素材在应用时发布到本用户 DE 区，支持首次解锁前读取；升级与解锁后仅迁移数据，不重选壁纸。草稿仍留在 CE 区。构建与主机检查不代替设备视觉验收。
+基于 [Maga-King/OpenAlive](https://github.com/Maga-King/OpenAlive) 的独立适配项目，将 Alive 壁纸接入 Android 17 类原生系统。当前正式版本为 **0.4.44**，应用 ID 为 `org.aliveclean`。
 
-把 Flyme Alive 的连贯动画带到 ColorOS，让息屏、锁屏和桌面接起来。
+保留魅族照片／留光、动态壁纸（含“白”）、Vivo Alive 和六款小米超级壁纸。AOSP 接入沿用系统息屏与锁屏时钟，不额外绘制时钟。CleanWallpaper 共用亮灭屏交接、竖屏渲染输出和横竖屏切换恢复；息屏主体保留各场景默认水平位置，只跟随系统时钟的垂直位移，中心限制在屏高 35%–65%，不新增移动定时器。
 
-目前支持启航、留光、星月、轻启、山脉和银河，可以自选照片。选图后可按完整屏幕比例裁切，支持双指缩放、拖动和复位。留光支持独立相框照片、取景和角度调整，息屏时显示时间、日期和农历。
+系统壁纸预览读取已应用配置，应用内编辑保留独立草稿。各类场景共用真实桌面帧取色；照片按可见裁切范围解码。已应用的 CleanWallpaper 配置与私有素材支持 Direct Boot，重启后首次解锁前可读取。
 
-另有魅族动态壁纸和通知光效：可以选择来通知时短暂点亮息屏、系统光效，或 Flyme 圆圈与双侧光带；圆圈支持预设和自定义颜色。
+## 安装与使用
 
-Vivo Alive 壁纸包含液态、趣味光栅和闪卡，复用原版渲染器；支持自选素材、传感器灵敏度和可见息屏下的动画，完全不可见时暂停。
+需要 Root 和 LSPosed。启用模块，勾选“系统框架”（`android`）和“系统界面”（`com.android.systemui`），重启后在应用中选择并应用壁纸。ColorOS 额外勾选“壁纸与个性化”（`com.oplus.wallpapers`）。使用系统设置开启 AOD。
 
-小米 Alive 壁纸包含月球、雪山、几何、土星环、地球和火星，复用小米原版列表、预览控件与渲染器。六款已经内置，首次点击自动准备，无需下载、导入或安装原版应用。地球、月球和火星各有 5 个落地点。支持桌面翻页联动和原版 AOD 时钟；锁屏使用 ColorOS 时钟。详见[接入与测试记录](docs/xiaomi-wallpapers.md)。
+Android 17 接入包含 PixelOS、LineageOS 24.0 与 PixelUI QPR2 的历史接口兼容，详见[兼容边界](docs/aosp-compatibility.md)。选择、用户、显示和认证状态均由系统决定，接入失败恢复原生。小米独立引擎不使用 CleanWallpaper 的 AOSP 亮灭屏交接；ColorOS 锁屏编辑器扩展字体不属于 AOSP 接入。
 
-ColorOS 系统锁屏编辑器里也加入了魅族、澎湃和 Vivo 时钟，可调字体、颜色和效果，并支持息屏衔接与留光。新增 Vivo 玻璃与模糊效果会随壁纸实时变化。
+## 编译与来源
 
-需要 **Root + LSPosed**。安装后启用模块，勾选系统框架、系统界面和壁纸与个性化（`com.oplus.wallpapers`），重启，再打开应用选择并应用壁纸。目前主要在 ColorOS 17 上适配，其他系统还需要慢慢调。
+[编译说明](BUILD.md) · [版本说明](docs/release-notes.md) · [项目仓库](https://github.com/AIXINJUELUOAI/AOSP-OpenAlive-)
 
-下载：[Releases](https://github.com/Maga-King/OpenAlive/releases) · 编译：[BUILD.md](BUILD.md)
+构建与主机检查不代替各 ROM 的视觉、功耗和恢复验收。本分支保留原项目 ColorOS 路径，新增 AOSP 代码来自 NativeComplements 的历史实现；具体来源见 `app/assets/licenses/nativecomplements/NOTICE`。
 
-自实现代码采用 [MIT](LICENSE) 许可。**部分资产来源于魅族22FlymeOS**，官方 UI、字体、壁纸及效果素材不纳入 MIT 授权，详见[资源说明](THIRD_PARTY.md)。
-
-还在持续完善。遇到问题欢迎提 Issue，带上系统版本、所选样式和复现步骤就好。
-
-如果用着顺手，也欢迎请我喝杯奶茶。
-
-<img src="docs/donate.png" alt="微信赞赏码" width="320" />
+自实现代码沿用 [MIT](LICENSE)；移植代码保留 Apache-2.0 声明。官方 UI、字体、壁纸、模型及效果素材适用各自声明，不属于项目 MIT 授权，详见[第三方资源说明](THIRD_PARTY.md)。
