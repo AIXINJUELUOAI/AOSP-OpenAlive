@@ -105,6 +105,22 @@ public final class AospSleepHandoff {
             }}));
             h.enabled=true;selection.changes(()->h.main.post(h::selectionChanged));
             log.accept("OPENALIVE_HANDOFF_READY native window and first-swap scoped");
+            // The original authentication/ripple animator still runs; only its decorative draw is
+            // clipped while our selected wallpaper owns a real, acknowledged transition frame.
+            try{
+                Method ripple=type(loader,"com.android.systemui.biometrics.AuthRippleView").getDeclaredMethod("onDraw",Canvas.class);
+                AospAmbientAccess.deoptimize(ripple);
+                hooks.add(AospAmbientAccess.hook(ripple,new XC_MethodHook(){
+                    protected void beforeHookedMethod(MethodHookParam p){
+                        try{View view=(View)p.thisObject;if(h.enabled&&h.ready&&h.visualSafe()&&h.sameRoot(view)){
+                            Canvas canvas=(Canvas)p.args[0];p.setObjectExtra("openalive.ripple.canvas",canvas.save());canvas.clipRect(0,0,0,0);
+                        }}catch(Exception ignored){}
+                    }
+                    protected void afterHookedMethod(MethodHookParam p){Object saved=p.getObjectExtra("openalive.ripple.canvas");if(saved!=null)((Canvas)p.args[0]).restoreToCount((Integer)saved);}
+                }));
+                log.accept("OPENALIVE_HANDOFF_RIPPLE_READY");
+            }catch(Throwable failure){log.accept("OPENALIVE_HANDOFF_RIPPLE_UNAVAILABLE "+failure);}
+            h.contentRefresh=AospVisualContent.install(loader,h::contentEpisode,h::contentFade,h::traceRoot,log);
         }catch(Throwable failure){if(host!=null){host.enabled=false;host.cancel("install-failed");}for(XC_MethodHook.Unhook hook:hooks)try{hook.unhook();}catch(Throwable ignored){}log.accept("OPENALIVE_HANDOFF_UNAVAILABLE "+failure);}
     }
 

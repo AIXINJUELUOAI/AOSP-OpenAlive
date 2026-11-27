@@ -52,15 +52,18 @@ final class AospDozeBlur {
         protected void afterHookedMethod(MethodHookParam p){Object previous=p.getObjectExtra("previous");if(previous==null)local.remove();else local.set(previous);}
     };}
     private static Class<?> nestedDoze(ClassLoader loader,Class<?> owner)throws ReflectiveOperationException {
+        // PixelOS retains this Kotlin property name; anonymous numeric names are the fallback.
+        try{Class<?> c=AospSystemUi.type(loader,owner.getName()+"$statusBarStateCallback$1");c.getDeclaredMethod("onDozeAmountChanged",float.class,float.class);return c;}catch(ClassNotFoundException|NoSuchMethodException ignored){}
         for(int i=1;i<=64;i++)try{Class<?> c=AospSystemUi.type(loader,owner.getName()+"$"+i);c.getDeclaredMethod("onDozeAmountChanged",float.class,float.class);return c;}catch(ClassNotFoundException|NoSuchMethodException ignored){}
         throw new ClassNotFoundException("doze callback");
     }
     private static Class<?> nestedEmit(ClassLoader loader,Class<?> owner)throws ReflectiveOperationException {
         Class<?> continuation=AospSystemUi.type(loader,"kotlin.coroutines.Continuation");
         for(int i=1;i<=64;i++){
-            Class<?> c;try{c=AospSystemUi.type(loader,owner.getName()+"$"+i);}catch(ClassNotFoundException ignored){continue;}
-            try{if(c.getDeclaredMethod("emit",Object.class,continuation).getReturnType()==Object.class)return c;}catch(NoSuchMethodException ignored){}
-            for(int j=1;j<=16;j++)try{Class<?> n=AospSystemUi.type(loader,c.getName()+"$"+j);if(n.getDeclaredMethod("emit",Object.class,continuation).getReturnType()==Object.class)return n;}catch(ClassNotFoundException|NoSuchMethodException ignored){}
+            String prefix=owner.getName()+"$"+i;
+            try{Class<?> c=AospSystemUi.type(loader,prefix);if(c.getDeclaredMethod("emit",Object.class,continuation).getReturnType()==Object.class)return c;}catch(ClassNotFoundException|NoSuchMethodException ignored){}
+            // R8 may remove the enclosing $2 class while retaining its $2$1 collector.
+            for(int j=1;j<=16;j++)try{Class<?> n=AospSystemUi.type(loader,prefix+"$"+j);if(n.getDeclaredMethod("emit",Object.class,continuation).getReturnType()==Object.class)return n;}catch(ClassNotFoundException|NoSuchMethodException ignored){}
         }
         throw new ClassNotFoundException("ambient collector");
     }

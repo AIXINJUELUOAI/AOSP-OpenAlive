@@ -23,7 +23,6 @@ final class AospSystemUi {
             });
             AospDozeBlur.install(loader,access,XposedBridge::log);
             AospSleepHandoff.install(loader,access,XposedBridge::log);
-            AospClock.install(loader,access,XposedBridge::log);
             XposedBridge.log("OpenAlive AOSP ambient repository installed");
         }catch(Throwable failure){XposedBridge.log("OpenAlive AOSP ambient repository unavailable: "+failure.getClass().getSimpleName());}
     }
@@ -36,8 +35,7 @@ final class AospSystemUi {
         volatile Runnable changed=()->{};
         final java.util.Map<Object,Gate> gates=new java.util.WeakHashMap<>();
         static final class Gate {final Object selected,lock,home;volatile MatchToken match;Gate(Object s,Object l,Object h){selected=s;lock=l;home=h;}}
-        public synchronized void changes(Runnable listener){Runnable previous=changed;changed=()->{previous.run();listener.run();};}
-        boolean selectedForCurrentUser(){java.util.List<Object> repositories;synchronized(gates){repositories=new java.util.ArrayList<>(gates.keySet());}for(Object r:repositories){MatchToken t=(MatchToken)token(r);if(t!=null&&t.uid/100000==android.os.Process.myUid()/100000)return true;}return false;}
+        public void changes(Runnable listener){changed=listener;}
         public int uid(Object repository){MatchToken token=(MatchToken)token(repository);return token==null?-1:token.uid;}
         public Object token(Object repository){try{Gate g;synchronized(gates){g=gates.get(repository);}if(g==null)return null;MatchToken m=g.match;return m!=null&&current.invoke(g.selected)==m.user&&status.get(m.user)==complete&&(!lockIsState||current.invoke(g.lock)==m.lock)&&current.invoke(g.home)==m.home?m:null;}catch(Exception e){return null;}}
 
