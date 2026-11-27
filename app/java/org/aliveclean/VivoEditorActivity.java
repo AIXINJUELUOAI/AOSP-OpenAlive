@@ -41,7 +41,7 @@ public final class VivoEditorActivity extends Activity implements TextureView.Su
         options=VivoOptions.parse(state==null?getSharedPreferences("vivo.editor",0).getString("family."+family,""):state.getString("options"));
         if(state!=null){awaitingApply=state.getBoolean("awaitingApply",false);previousId=state.getInt("previousId",0);previousLockId=state.getInt("previousLockId",0);pickerResultReliable=state.getBoolean("pickerResultReliable",false);pendingMedia=state.getParcelable("pendingMedia");pendingMediaRequest=state.getInt("pendingMediaRequest");}
         if(options==null||options.family!=family)options=new VivoOptions(family);
-        new SceneOptions(getSharedPreferences(SceneOptions.APPLIED,0)).save(getSharedPreferences(SceneOptions.DRAFT,0));saveDraft();
+        new SceneOptions(AppliedSceneStore.preferences(this)).save(getSharedPreferences(SceneOptions.DRAFT,0));saveDraft();
         root=new FrameLayout(this);root.setBackgroundColor(Color.BLACK);setContentView(root);
         VivoUi.fitSystemBars(root);
         status=new TextView(this);status.setTextColor(-1);status.setGravity(Gravity.CENTER);status.setText("正在加载壁纸");root.addView(status,new FrameLayout.LayoutParams(-1,-1));
@@ -262,9 +262,18 @@ public final class VivoEditorActivity extends Activity implements TextureView.Su
         }catch(RuntimeException e){awaitingApply=false;toast("无法打开应用页面："+e.getMessage());}
     }
     private void commit(){
-        if(!new SceneOptions(getSharedPreferences(SceneOptions.DRAFT,0)).save(getSharedPreferences(SceneOptions.APPLIED,0))){toast("保存失败，请重试");return;}
-        SceneProvider.changed(this);busy=true;if(apply!=null)apply.setEnabled(false);toast("壁纸已应用，正在配置息屏");
-        new Thread(()->{String message;try{message=RootBridge.prepareAod(this);}catch(Exception e){message="壁纸已应用，息屏配置未完成："+e.getMessage();}final String done=message;runOnUiThread(()->{busy=false;if(!isDestroyed()){if(apply!=null)apply.setEnabled(true);toast(done);}});},"VivoApply").start();
+        if(busy)return;busy=true;if(apply!=null)apply.setEnabled(false);
+        SceneOptions chosen=new SceneOptions(getSharedPreferences(SceneOptions.DRAFT,0));
+        new Thread(()->{
+            String message;
+            if(!chosen.saveApplied(this))message="保存失败，请重试";
+            else{
+                SceneProvider.changed(this);
+                try{message=RootBridge.prepareAod(this);}catch(Exception e){message="壁纸已应用，息屏配置未完成："+e.getMessage();}
+            }
+            final String done=message;
+            runOnUiThread(()->{busy=false;if(!isDestroyed()){if(apply!=null)apply.setEnabled(true);toast(done);}});
+        },"VivoApply").start();
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);

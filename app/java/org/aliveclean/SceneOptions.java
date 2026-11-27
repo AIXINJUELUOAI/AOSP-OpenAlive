@@ -48,7 +48,11 @@ final class SceneOptions {
     static boolean supportedCosmic(int c){return c==1||c==3||c==4||(c>=6&&c<=19)||(c>=101&&c<=105)||(c>=201&&c<=205)||(c>=301&&c<=303)||(c>=401&&c<=403)||(c>=501&&c<=503);}
     boolean pairedFrame(){return aod==1&&framePair;}
 
-    boolean save(SharedPreferences target) {
+    boolean save(SharedPreferences target){return edit(target).commit();}
+    boolean saveApplied(android.content.Context context){
+        try{return AppliedSceneStore.publish(context,this);}catch(java.io.IOException|RuntimeException failure){android.util.Log.w("AliveClean","Applied scene publication failed",failure);return false;}
+    }
+    SharedPreferences.Editor edit(SharedPreferences target) {
         return target.edit().putLong("applied_revision",System.nanoTime()).putLong("applied_uptime",android.os.SystemClock.uptimeMillis()).putString("vivo",vivo==null?"":vivo.json()).putInt("aod",aod).putInt("cosmic",cosmic).putInt("lock",lock)
             .putBoolean("cosmic_keep_lock",cosmicKeepLock)
             .putInt("stereo_sensitivity",stereoSensitivity).putBoolean("stereo_aod_animation",stereoAodAnimation)
@@ -58,6 +62,6 @@ final class SceneOptions {
             .putInt("home",home).putInt("color",color).putString("photo",photo)
             .putString("home_photo",homePhoto).putBoolean("home_follow_lock",followLock)
             .putBoolean("frame_pair",framePair).putString("frame_photo",framePhoto)
-            .putFloat("frame_x",frameX).putFloat("frame_y",frameY).putFloat("frame_size",frameSize).putFloat("frame_angle",frameAngle).commit();
+            .putFloat("frame_x",frameX).putFloat("frame_y",frameY).putFloat("frame_size",frameSize).putFloat("frame_angle",frameAngle);
     }
 }

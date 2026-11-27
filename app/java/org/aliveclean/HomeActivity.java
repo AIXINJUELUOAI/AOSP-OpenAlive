@@ -15,6 +15,7 @@ public final class HomeActivity extends Activity {
     private int previewLoad;
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        new Thread(()->{try{AppliedSceneStore.prepare(this);}catch(Exception failure){android.util.Log.w("AliveClean","Applied scene migration failed",failure);}},"AliveSceneMigration").start();
         // ColorOS can deny SystemUI's cold ContentProvider start even when the
         // module and provider are installed. Apply its own associated-startup
         // setting once after installation or an app-data reset.

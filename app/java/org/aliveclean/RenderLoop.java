@@ -93,8 +93,8 @@ final class RenderLoop {
     private boolean cropQueued,cropFinal;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener changes=(p,key)->reload();
     RenderLoop(Context context){this(context,SceneOptions.APPLIED);}
-    RenderLoop(Context context,String name){this.context=context.getApplicationContext();aosp=!RootBridge.colorOs(context);preview=SceneOptions.DRAFT.equals(name);preferences=context.getSharedPreferences(name,0);thread.start();handler=new Handler(thread.getLooper());preferences.registerOnSharedPreferenceChangeListener(changes);}
-    void attach(Surface surface,int w,int h){handler.post(()->{release();if(!surface.isValid()||w<1||h<1)return;try{init(surface,w,h);schedule();}catch(Exception e){Log.e("AliveClean","Renderer initialization failed",e);release();}});}
+    RenderLoop(Context context,String name){preview=SceneOptions.DRAFT.equals(name);this.context=preview?context.getApplicationContext():AppliedSceneStore.runtime(context);aosp=!RootBridge.colorOs(context);preferences=this.context.getSharedPreferences(name,0);thread.start();handler=new Handler(thread.getLooper());preferences.registerOnSharedPreferenceChangeListener(changes);}
+    void attach(Surface surface,int w,int h){handler.post(()->{release();if(!surface.isValid()||w<1||h<1)return;try{attachedSurface=surface;width=w;height=h;if(!preview&&!AppliedSceneStore.ready(context))return;init(surface,w,h);schedule();}catch(Exception e){Log.e("AliveClean","Renderer initialization failed",e);release();}});}
     void touch(int action,float x,float y){handler.post(()->{if(vivo!=null)vivo.touch(action,x,y);if(cosmic!=null&&action==0){cosmic.interaction();schedule();}});}
     void vivoDarkWallpaper(boolean dark){handler.post(()->{vivoDarkWallpaper=dark;if(vivo!=null){vivo.darkWallpaper(dark,renderingVisible());schedule();}});}
     void vivoCrop(float x,float y,float zoom){
@@ -138,7 +138,7 @@ final class RenderLoop {
         handler.post(()->{displayId=display;aodRegion=region;applyAodRegion();schedule();});
     }
     private void applyAodRegion(){
-        if(aosp)return; // A ColorOS clock rectangle must not override the AOSP photo anchor.
+        if(aosp){if(cosmic!=null)AospScenePolicy.position(cosmic.motion());return;} // The dynamic and photo paths share the 45%-height endpoint.
         if(cosmic!=null&&aodRegion!=null&&aodRegion.fits(displayId,width,height))cosmic.motion().follow(aodRegion.sceneX(),aodRegion.sceneY());
         if(motion!=null&&aodRegion!=null&&aodRegion.fits(displayId,width,height)){
             if(frameMotion==null)motion.followClock(aodRegion.sceneX(),aodRegion.sceneY());
@@ -198,7 +198,10 @@ final class RenderLoop {
         stopFrames();pacer.reset();schedule();
     });}
     void reload(){if(!closed){handler.removeCallbacks(reloadTask);handler.post(reloadTask);}}
-    private void reloadScene(){if(scene==0&&cosmic==null&&vivo==null)return;try{
+    private void reloadScene(){if(scene==0&&cosmic==null&&vivo==null){
+        if(attachedSurface!=null&&attachedSurface.isValid()&&(preview||AppliedSceneStore.ready(context)))try{init(attachedSurface,width,height);schedule();}catch(Exception failure){Log.e("AliveClean","Scene start failed",failure);release();}
+        return;
+    }try{
         SceneOptions options=new SceneOptions(preferences);
         if(cosmic instanceof StereoRenderer&&renderedOptions!=null&&options.cosmic==renderedOptions.cosmic&&options.cosmicKeepLock==renderedOptions.cosmicKeepLock){
             ((StereoRenderer)cosmic).configure(options.stereoSensitivity,options.stereoAodAnimation);
@@ -275,7 +278,7 @@ final class RenderLoop {
             // repeatedly miss that mask, leaving the old shape until the end.
             masks=new MaskFrames(context.getAssets(),handler,()->{if(renderingVisible()&&scene!=0)render(frameTime);},style);
         }
-        if(aosp){motion.aodPosition(0,.05f);if(frameMotion!=null)frameMotion.aodPosition(0,.05f);}
+        if(aosp){motion.aodPosition(0,AospScenePolicy.AMBIENT_Y);if(frameMotion!=null)frameMotion.aodPosition(0,AospScenePolicy.AMBIENT_Y);}
         applyAodRegion();
         choreographer=Choreographer.getInstance();pacer.reset();
         NativeScene.tint(scene,options.color);

@@ -4,3 +4,5 @@ The adapted platform integration is provided under the included Apache License 2
 Changes include the OpenAlive component identity, legacy Xposed API integration,
 a native wallpaper application Activity, authenticated sleep/wake frame handoff,
 selected-wallpaper doze blur projection, and authenticated manual palette delivery.
+
+Direct Boot applied-scene publication follows NativeComplements revision 320a35c.

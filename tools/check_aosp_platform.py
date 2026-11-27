@@ -297,13 +297,111 @@ public class PhotoPaletteTest {
 }"""
 })
 
+
+_context=FILES['android/content/Context.java']
+_context=_context.replace('public class Context {','''public class Context {
+ public Context ce;private Context dp;private boolean protectedData;private final java.io.File base;
+ public final android.os.UserManager user=new android.os.UserManager();private final java.util.Map<String,SharedPreferences> prefs=new java.util.HashMap<>();public int credentialReads;
+ public Context(){ce=this;try{base=java.nio.file.Files.createTempDirectory("alive-store-test-").toFile();}catch(java.io.IOException e){throw new RuntimeException(e);}}
+ private Context(Context c){ce=c;protectedData=true;base=c.base;}
+ public boolean isDeviceProtectedStorage(){return protectedData;}public Context createDeviceProtectedStorageContext(){if(protectedData)return this;if(dp==null)dp=new Context(this);return dp;}
+ public Context createCredentialProtectedStorageContext(){return ce;}
+ public java.io.File getFilesDir(){if(!protectedData&&!ce.user.unlocked)throw new IllegalStateException("CE locked");java.io.File f=new java.io.File(base,protectedData?"de":"ce");f.mkdirs();return f;}
+ public SharedPreferences getSharedPreferences(String n,int mode){if(!protectedData){ce.credentialReads++;if(!ce.user.unlocked)throw new IllegalStateException("CE locked");}SharedPreferences p=prefs.get(n);if(p==null){p=new MemoryPreferences();prefs.put(n,p);}return p;}
+''').replace('getApplicationContext(){return this;}','getApplicationContext(){return ce;}').replace('return (T)(c==android.app.WallpaperManager.class?','return (T)(c==android.os.UserManager.class?ce.user:c==android.app.WallpaperManager.class?')
+FILES['android/content/Context.java']=_context
+FILES.update({
+'android/os/UserManager.java':'package android.os;public class UserManager {public boolean unlocked=true;public boolean isUserUnlocked(){return unlocked;}}',
+'android/content/SharedPreferences.java':'''package android.content;import java.util.*;public interface SharedPreferences {
+ Map<String,?> getAll();boolean getBoolean(String n,boolean d);int getInt(String n,int d);long getLong(String n,long d);String getString(String n,String d);Editor edit();
+ interface Editor {Editor putBoolean(String n,boolean v);Editor putInt(String n,int v);Editor putLong(String n,long v);Editor putString(String n,String v);boolean commit();}
+}''',
+'android/content/MemoryPreferences.java':'''package android.content;import java.util.*;public class MemoryPreferences implements SharedPreferences {
+ final Map<String,Object> data=new HashMap<>();public Map<String,?> getAll(){return new HashMap<>(data);}public boolean getBoolean(String n,boolean d){return data.containsKey(n)?(Boolean)data.get(n):d;}public int getInt(String n,int d){return data.containsKey(n)?(Integer)data.get(n):d;}public long getLong(String n,long d){return data.containsKey(n)?(Long)data.get(n):d;}public String getString(String n,String d){return data.containsKey(n)?(String)data.get(n):d;}
+ public Editor edit(){return new Editor(){Map<String,Object> next=new HashMap<>(data);public Editor putBoolean(String n,boolean v){next.put(n,v);return this;}public Editor putInt(String n,int v){next.put(n,v);return this;}public Editor putLong(String n,long v){next.put(n,v);return this;}public Editor putString(String n,String v){next.put(n,v);return this;}public boolean commit(){data.clear();data.putAll(next);return true;}};}
+}''',
+'android/util/AtomicFile.java':'''package android.util;import java.io.*;public class AtomicFile {
+ final File file,temp;public AtomicFile(File f){file=f;temp=new File(f.getPath()+".new");}public FileOutputStream startWrite()throws IOException{return new FileOutputStream(temp);}
+ public void finishWrite(FileOutputStream s){try{s.close();if(!temp.renameTo(file))throw new IOException("rename");}catch(IOException e){throw new RuntimeException(e);}}
+ public void failWrite(FileOutputStream s){try{s.close();}catch(IOException ignored){}temp.delete();}
+}''',
+'org/aliveclean/SceneOptions.java':'''package org.aliveclean;import android.content.SharedPreferences;final class SceneOptions {
+ static final String APPLIED="scene",DRAFT="scene.preview";final long revision,appliedUptime;int cosmic;String photo="photo",homePhoto="photo",framePhoto="photo";boolean followLock=true,framePair;VivoOptions vivo;
+ SceneOptions(long r,long t){revision=r;appliedUptime=t;}SceneOptions(SharedPreferences p){this(p.getLong("applied_revision",0),p.getLong("applied_uptime",0));cosmic=p.getInt("cosmic",0);photo=p.getString("photo","photo");}
+ boolean pairedFrame(){return framePair;}SharedPreferences.Editor edit(SharedPreferences p){return p.edit().putInt("cosmic",cosmic).putString("photo",photo).putLong("applied_revision",revision).putLong("applied_uptime",appliedUptime);}
+}''',
+'org/aliveclean/VivoOptions.java':'package org.aliveclean;class VivoOptions {java.util.ArrayList<String> photos=new java.util.ArrayList<>(),rasterVideos=new java.util.ArrayList<>();String paint="",subject="",video="",videoFirstFrame="";}',
+'org/aliveclean/AppliedSceneStoreTest.java':'''package org.aliveclean;import android.content.*;import java.io.*;import java.nio.file.*;import java.util.*;
+public class AppliedSceneStoreTest {
+ static int checks;static void check(boolean v){checks++;if(!v)throw new AssertionError("store "+checks);}interface Action{void run()throws Exception;}
+ static void fails(Action r)throws Exception{try{r.run();throw new AssertionError("expected failure");}catch(IOException expected){checks++;}}
+ public static void main(String[] args)throws Exception{
+  Context c=new Context();SharedPreferences old=c.getSharedPreferences(SceneOptions.APPLIED,0);old.edit().putInt("cosmic",15).commit();c.getSharedPreferences(SceneOptions.DRAFT,0).edit().putString("photo","draft.jpg").commit();
+  Files.write(new File(c.getFilesDir(),"draft.jpg").toPath(),new byte[]{9});c.user.unlocked=false;int reads=c.credentialReads;
+  check(!AppliedSceneStore.prepare(c));check(!AppliedSceneStore.ready(c));check(AppliedSceneStore.preferences(c).getAll().isEmpty());check(c.credentialReads==reads);
+  c.user.unlocked=true;check(AppliedSceneStore.prepare(c));check(AppliedSceneStore.ready(c));check(AppliedSceneStore.preferences(c).getInt("cosmic",0)==15);check(!new File(AppliedSceneStore.runtime(c).getFilesDir(),"draft.jpg").exists());
+  c.user.unlocked=false;reads=c.credentialReads;check(AppliedSceneStore.prepare(c));check(AppliedSceneStore.preferences(c).getInt("cosmic",0)==15);check(c.credentialReads==reads);
+  fails(()->AppliedSceneStore.publish(c,new SceneOptions(0,0)));check(c.credentialReads==reads);c.user.unlocked=true;
+  SceneOptions photo=new SceneOptions(20,0);photo.photo="picked.jpg";File original=new File(c.getFilesDir(),photo.photo);byte[] first={1,2,3};Files.write(original.toPath(),first);
+  check(AppliedSceneStore.publish(c,photo));File copied=new File(AppliedSceneStore.runtime(c).getFilesDir(),photo.photo);check(Arrays.equals(Files.readAllBytes(copied.toPath()),first));check(Arrays.equals(Files.readAllBytes(original.toPath()),first));
+  check(AppliedSceneStore.publish(c,photo));Files.write(original.toPath(),new byte[]{4,5,6});fails(()->AppliedSceneStore.publish(c,photo));check(Arrays.equals(Files.readAllBytes(copied.toPath()),first));check(Files.readAllBytes(original.toPath())[0]==4);
+  SceneOptions bad=new SceneOptions(21,0);bad.photo="../outside.jpg";fails(()->AppliedSceneStore.publish(c,bad));check(AppliedSceneStore.preferences(c).getString("photo","").equals("picked.jpg"));
+  bad.photo="missing.jpg";fails(()->AppliedSceneStore.publish(c,bad));check(AppliedSceneStore.preferences(c).getString("photo","").equals("picked.jpg"));
+  Context other=new Context();check(!AppliedSceneStore.ready(other));check(!new File(other.getFilesDir(),"picked.jpg").exists());check(old.getInt("cosmic",0)==15);
+  System.out.println("APPLIED_DIRECT_BOOT_OK checks="+checks);
+ }
+}''',
+'android/content/res/AssetManager.java':'package android.content.res;public class AssetManager {}',
+'android/graphics/Color.java':'''package android.graphics;public class Color {public static int parseColor(String s){long v=Long.parseLong(s.substring(1),16);return (int)(s.length()==7?(v|0xff000000L):v);}public static int red(int c){return (c>>16)&255;}public static int green(int c){return (c>>8)&255;}public static int blue(int c){return c&255;}public static int alpha(int c){return c>>>24;}}''',
+'android/view/animation/Interpolator.java':'package android.view.animation;public interface Interpolator {float getInterpolation(float t);}',
+'android/view/animation/PathInterpolator.java':'package android.view.animation;public class PathInterpolator implements Interpolator {public PathInterpolator(float a,float b,float c,float d){}public float getInterpolation(float t){return t;}}',
+'org/json/JSONException.java':'package org.json;public class JSONException extends RuntimeException {public JSONException(String s){super(s);}}',
+'org/json/JSONArray.java':'package org.json;public class JSONArray {public double getDouble(int i){throw new JSONException("unexpected camera array");}}',
+'org/json/JSONObject.java':'''package org.json;import java.util.*;import java.io.*;public class JSONObject {
+ final Properties values;final String prefix;public JSONObject(String s){values=new Properties();prefix="";try{values.load(new StringReader(s));}catch(IOException e){throw new JSONException(e.toString());}}
+ JSONObject(Properties p,String n){values=p;prefix=n;}String value(String n){String v=values.getProperty(prefix+n);if(v==null)throw new JSONException(prefix+n);return v;}
+ public JSONObject getJSONObject(String n){return new JSONObject(values,prefix+n+".");}public double getDouble(String n){return Double.parseDouble(value(n));}public String getString(String n){return value(n);}public JSONArray getJSONArray(String n){return new JSONArray();}
+}''',
+'org/aliveclean/AssetGl.java':'''package org.aliveclean;public class AssetGl {static String text(android.content.res.AssetManager a,String n)throws java.io.IOException {return new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(System.getProperty("white.fixture"))),java.nio.charset.StandardCharsets.UTF_8);}}''',
+'org/aliveclean/WhiteAmbientPositionTest.java':'''package org.aliveclean;public class WhiteAmbientPositionTest {
+ static int checks;static void check(boolean v){checks++;if(!v)throw new AssertionError("white "+checks);}
+ static void endpoint(CosmicMotion m){check(Math.abs(m.values[0])<.0001f);check(Math.abs(.5f-m.values[1]-.45f)<.0001f);}
+ public static void main(String[] args)throws Exception{
+  for(int initial=0;initial<3;initial++){
+   CosmicMotion m=new CosmicMotion(new android.content.res.AssetManager(),15,false,initial);if(initial==0)check(Math.abs(m.values[1]-.325f)<.0001f);
+   AospScenePolicy.position(m);if(initial==0)endpoint(m);m.change(0,false);endpoint(m);m.change(2,false);m.change(0,true);m.advance(0,1);m.advance(3_000_000_000L,1);endpoint(m);
+  }
+  System.out.println("WHITE_AMBIENT_POSITION_OK checks="+checks);
+ }
+}'''
+})
+import json
+_flat={}
+def _flatten_white(value,prefix=''):
+ for name,v in value.items():
+  if isinstance(v,dict):_flatten_white(v,prefix+name+'.')
+  else:_flat[prefix+name]=str(v)
+_flatten_white(json.loads((ROOT/'app/assets/cosmic/v15.json').read_text(encoding='utf-8')))
+_white=OUT/'white.properties';_white.parent.mkdir(parents=True,exist_ok=True);_white.write_text('\n'.join(n+'='+v for n,v in _flat.items()),encoding='utf-8')
+
 sources=[]
 for name,text in FILES.items():
  p=OUT/'src'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text,encoding='utf-8');sources.append(p)
-for name in ['AppliedWallpaper','AospAmbientAccess','AospDozeBlur','AospVisualContent','AospColorDelivery','PhotoPalette','PhotoViewport']:sources.append(ROOT/'app/java/org/aliveclean'/(name+'.java'))
+for name in ['AppliedWallpaper','AospAmbientAccess','AospDozeBlur','AospVisualContent','AospColorDelivery','PhotoPalette','PhotoViewport','AppliedSceneStore','AospScenePolicy','WallpaperMotion','WallpaperTransitionTime','CosmicMotion']:sources.append(ROOT/'app/java/org/aliveclean'/(name+'.java'))
 classes=OUT/'classes';classes.mkdir(exist_ok=True)
 subprocess.run([str(JDK/('javac'+EXE)),'-encoding','UTF-8','-source','8','-target','8','-d',str(classes),*map(str,sources)],check=True)
 subprocess.run([str(JDK/('java'+EXE)),'-cp',str(classes),'org.aliveclean.AospBindingTest'],check=True)
 
-for test in ['AospDozeBlurTest','AospVisualContentTest','AospColorDeliveryTest','PhotoPaletteTest']:
+for test in ['AospDozeBlurTest','AospVisualContentTest','AospColorDeliveryTest','PhotoPaletteTest','AppliedSceneStoreTest']:
  subprocess.run([str(JDK/('java'+EXE)),'-cp',str(classes),'org.aliveclean.'+test],check=True)
+
+subprocess.run([str(JDK/('java'+EXE)),'-Dwhite.fixture='+str(_white),'-cp',str(classes),'org.aliveclean.WhiteAmbientPositionTest'],check=True)
+
+import xml.etree.ElementTree as ET
+_manifest=ET.parse(ROOT/'app/AndroidManifest.xml').getroot();_a='{http://schemas.android.com/apk/res/android}'
+_service=next(x for x in _manifest.findall('application/service') if x.get(_a+'name')=='.CleanWallpaper')
+_receiver=next(x for x in _manifest.findall('application/receiver') if x.get(_a+'name')=='.AppliedSceneBootReceiver')
+assert _service.get(_a+'directBootAware')=='true'
+assert _receiver.get(_a+'directBootAware')=='true' and _receiver.get(_a+'exported')=='false'
+assert _manifest.find('application').get(_a+'defaultToDeviceProtectedStorage') is None
+print('DIRECT_BOOT_MANIFEST_OK')

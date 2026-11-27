@@ -25,7 +25,7 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         draft=getSharedPreferences(SceneOptions.DRAFT,0);
-        if(!draft.contains("aod"))new SceneOptions(getSharedPreferences(SceneOptions.APPLIED,0)).save(draft);
+        if(!draft.contains("aod"))new SceneOptions(AppliedSceneStore.preferences(this)).save(draft);
         if(draft.getInt("aod",0)<0)draft.edit().putInt("aod",0).apply();
         if(state==null){
             mode=Math.max(0,Math.min(2,getIntent().getIntExtra("scene",1)));
@@ -92,19 +92,24 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 
     private void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
     private void importBusy(boolean busy){importing=busy;showScene();}
+    private boolean publishing;
     private void commitDraft(){
+        if(publishing)return;publishing=true;
         SceneOptions chosen=new SceneOptions(draft);
-        // The SystemUI bridge may become ready a little after the editor. Do not
-        // make applying a wallpaper depend on that race: the bridge observes the
-        // committed configuration and attaches the AOD clock when it is ready.
-        if(chosen.save(getSharedPreferences(SceneOptions.APPLIED,0))){
-            SceneProvider.changed(this);
-            if(chosen.aod>=0){
-                prepareAod();
-                if(chosen.aod==1&&RootBridge.colorOs(this)&&!SceneChannel.hasClockHost())
-                    toast("壁纸已应用，息屏时钟正在连接");
-            }else toast("壁纸已应用");
-        }else toast("设置保存失败，请重试");
+        new Thread(()->{
+            boolean saved=chosen.saveApplied(this);
+            if(saved)SceneProvider.changed(this);
+            runOnUiThread(()->{
+                publishing=false;if(isDestroyed())return;
+                if(saved){
+                    if(chosen.aod>=0){
+                        prepareAod();
+                        if(chosen.aod==1&&RootBridge.colorOs(this)&&!SceneChannel.hasClockHost())
+                            toast("壁纸已应用，息屏时钟正在连接");
+                    }else toast("壁纸已应用");
+                }else toast("设置保存失败，请重试");
+            });
+        },"AliveScenePublish").start();
     }
 
     @Override protected void onActivityResult(int request,int result,Intent data) {

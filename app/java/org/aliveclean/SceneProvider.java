@@ -18,7 +18,7 @@ public final class SceneProvider extends ContentProvider {
             Bundle result=new Bundle();
             NotificationOptions.export(c,result);
             if("connect".equals(method))result.putBinder("channel",SceneChannel.connect(c,extras==null?null:extras.getBinder("owner"),extras==null?0:extras.getInt("clock_api",0),extras==null?null:extras.getString("clock_error"),extras==null?null:extras.getBinder("clock_feedback")));
-            SceneOptions options=new SceneOptions(c.getSharedPreferences(SceneOptions.APPLIED,0));
+            SceneOptions options=new SceneOptions(AppliedSceneStore.preferences(c));
             result.putInt("aod",options.aod);
             result.putBoolean("vivo_wallpaper",options.vivo!=null);
             boolean continuous=options.vivo!=null?options.vivo.animateInAod():options.cosmic>=501&&options.cosmic<=503?options.stereoAodAnimation:options.cosmic!=0?options.cosmicContinuousAod:options.aod==0&&options.sailContinuousAod;

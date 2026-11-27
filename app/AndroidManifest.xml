@@ -1,8 +1,9 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.aliveclean" android:versionCode="63" android:versionName="0.4.44-aosp-test4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.aliveclean" android:versionCode="64" android:versionName="0.4.44-aosp-test5">
   <permission android:name="org.aliveclean.CONTROL" android:protectionLevel="signature"/>
   <uses-permission android:name="org.aliveclean.CONTROL"/>
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
   <uses-permission android:name="android.permission.SET_WALLPAPER"/>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <uses-permission android:name="android.permission.AMBIENT_WALLPAPER"/>
   <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
   <uses-feature android:name="android.software.live_wallpaper" android:required="true"/>
@@ -65,7 +66,8 @@
     <activity android:screenOrientation="portrait" android:name=".PhotoCropActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar"/>
     <provider android:name=".SceneProvider" android:authorities="org.aliveclean.scene" android:exported="true" android:permission="android.permission.STATUS_BAR"/>
     <provider android:name=".NativeClockStatusProvider" android:authorities="org.aliveclean.clock.runtime" android:exported="true" android:directBootAware="true"/>
-    <service android:name=".CleanWallpaper" android:exported="true" android:permission="android.permission.BIND_WALLPAPER">
+    <receiver android:name=".AppliedSceneBootReceiver" android:exported="false" android:directBootAware="true"><intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.USER_UNLOCKED"/></intent-filter></receiver>
+    <service android:name=".CleanWallpaper" android:directBootAware="true" android:exported="true" android:permission="android.permission.BIND_WALLPAPER">
       <intent-filter><action android:name="android.service.wallpaper.WallpaperService"/></intent-filter>
       <meta-data android:name="android.service.wallpaper" android:resource="@xml/wallpaper"/>
     </service>

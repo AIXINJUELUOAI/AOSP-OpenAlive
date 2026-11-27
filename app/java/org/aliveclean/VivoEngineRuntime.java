@@ -23,7 +23,7 @@ final class VivoEngineRuntime extends ContextWrapper {
     private static java.util.concurrent.Future<VivoEngineRuntime> prepared;
     static synchronized java.util.concurrent.Future<VivoEngineRuntime> prepare(Context host){
         if(prepared==null){
-            java.util.concurrent.FutureTask<VivoEngineRuntime> task=new java.util.concurrent.FutureTask<>(()->open(host.getApplicationContext()));
+            java.util.concurrent.FutureTask<VivoEngineRuntime> task=new java.util.concurrent.FutureTask<>(()->open(host.isDeviceProtectedStorage()?host:host.getApplicationContext()));
             prepared=task;new Thread(task,"VivoResources").start();
         }
         return prepared;

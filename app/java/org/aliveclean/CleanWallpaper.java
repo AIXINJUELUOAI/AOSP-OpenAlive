@@ -16,7 +16,7 @@ public final class CleanWallpaper extends WallpaperService {
         private boolean destroyed;
         private long pendingColorRevision=-1;
         @Override public WallpaperColors onComputeColors(){return colors;}
-        private boolean current(SceneOptions snapshot){return !destroyed&&snapshot.revision==getSharedPreferences(SceneOptions.APPLIED,0).getLong("applied_revision",0);}
+        private boolean current(SceneOptions snapshot){return !destroyed&&snapshot.revision==AppliedSceneStore.preferences(CleanWallpaper.this).getLong("applied_revision",0);}
         private void publishColors(SceneOptions snapshot,WallpaperColors value){
             if(isPreview()||!current(snapshot))return;
             if(value.equals(colors)){pendingColors=null;return;}
@@ -86,7 +86,7 @@ public final class CleanWallpaper extends WallpaperService {
         final android.database.ContentObserver area=new android.database.ContentObserver(new android.os.Handler(android.os.Looper.getMainLooper())){
             @Override public void onChange(boolean selfChange){readOfficialRegion();}
         };
-        final BroadcastReceiver state=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent intent){if(Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction()))readWallpaperDim();update();refreshVisibility();if(aosp)recheck();}};
+        final BroadcastReceiver state=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent intent){if(Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction()))readWallpaperDim();if(Intent.ACTION_USER_UNLOCKED.equals(intent.getAction()))renderer.reload();update();refreshVisibility();if(aosp)recheck();}};
         final BroadcastReceiver scenes=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent intent){
             if(isPreview())return;
             if(ColorOsBridge.ACTION_LAYOUT.equals(intent.getAction())){
@@ -100,7 +100,8 @@ public final class CleanWallpaper extends WallpaperService {
             if(next>=0&&next<=2)scene(next,intent.getBooleanExtra("animate",true),intent.getLongExtra("time",android.os.SystemClock.uptimeMillis()),intent.getIntExtra("phase",0),intent.getLongExtra("clock_wake",0),intent.getFloatExtra("vivo_night_level",Float.NaN),intent.getFloatExtra("vivo_aod_mask",Float.NaN));
         }};
         @Override public void onCreate(SurfaceHolder holder){
-            super.onCreate(holder);aosp=!RootBridge.colorOs(CleanWallpaper.this);renderer=new RenderLoop(CleanWallpaper.this,isPreview()?SceneOptions.DRAFT:SceneOptions.APPLIED);
+            super.onCreate(holder);if(!isPreview())new Thread(()->{try{AppliedSceneStore.prepare(CleanWallpaper.this);}catch(java.io.IOException failure){android.util.Log.w("AliveClean","Boot scene unavailable",failure);}},"AliveScenePrepare").start();
+            aosp=!RootBridge.colorOs(CleanWallpaper.this);renderer=new RenderLoop(CleanWallpaper.this,isPreview()?SceneOptions.DRAFT:SceneOptions.APPLIED);
             renderer.onColors((snapshot,value)->platformHandler.post(()->publishColors(snapshot,value)));
             readWallpaperDim();
             if(aosp&&!isPreview()&&android.os.Build.VERSION.SDK_INT>=34)try{handoffReceiver=AospHandoffTransport.install(CleanWallpaper.this,e->acceptHandoff(e.action,e.extras));}catch(RuntimeException e){android.util.Log.w("AliveClean","AOSP handoff receiver unavailable",e);}
@@ -112,7 +113,7 @@ public final class CleanWallpaper extends WallpaperService {
             displayManager.registerDisplayListener(displays,new android.os.Handler(android.os.Looper.getMainLooper()));
             if(!isPreview())SceneChannel.add(this);
             IntentFilter f=new IntentFilter();f.addAction(Intent.ACTION_SCREEN_ON);f.addAction(Intent.ACTION_SCREEN_OFF);f.addAction(Intent.ACTION_USER_PRESENT);
-            f.addAction(Intent.ACTION_CONFIGURATION_CHANGED);
+            f.addAction(Intent.ACTION_CONFIGURATION_CHANGED);f.addAction(Intent.ACTION_USER_UNLOCKED);
             IntentFilter bridge=new IntentFilter(ColorOsBridge.ACTION);
             bridge.addAction(ColorOsBridge.ACTION_LAYOUT);
             // ColorOS SystemUI has its own UID. Allow that signed system sender explicitly,

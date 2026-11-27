@@ -8,7 +8,7 @@ import org.json.JSONObject;
 /** Invoke only after a user applies this wallpaper. Never execute shell text from a preference. */
 final class RootBridge {
     static boolean colorOs(Context context){
-        return context.getPackageManager().resolveContentProvider("com.oplus.aod.AodMachineHelperProvider",0)!=null;
+        return context.getPackageManager().resolveContentProvider("com.oplus.aod.AodMachineHelperProvider",android.content.pm.PackageManager.MATCH_DIRECT_BOOT_AWARE|android.content.pm.PackageManager.MATCH_DIRECT_BOOT_UNAWARE)!=null;
     }
     static void allowClockStartup(Context context)throws Exception {
         if(!colorOs(context))return;
