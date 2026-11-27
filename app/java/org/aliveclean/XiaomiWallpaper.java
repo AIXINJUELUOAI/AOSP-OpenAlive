@@ -49,15 +49,15 @@ public class XiaomiWallpaper extends WallpaperService implements DisplayManager.
     @Override public Engine onCreateEngine(){return new SceneEngine();}
     private void select(){
         SceneEngine next=null;for(SceneEngine e:engines)if(e.surface&&(next==null||e.visible&&!next.visible||e.visible&&e.isPreview()))next=e;
-        if(next==null){owner=null;offsetGeneration++;refresh();return;}boolean changed=next!=owner;if(changed)offsetGeneration++;owner=next;
+        if(next==null){if(owner==null||owner.portrait==null||owner.input==null||!engines.contains(owner)){owner=null;offsetGeneration++;}refresh();return;}boolean changed=next!=owner;if(changed)offsetGeneration++;owner=next;
         if(runtime==null)return;
         try{
-            if(player==null){player=new XiaomiPlayer(runtime,next.getSurfaceHolder(),next.getDisplayContext());player.whenFailed(this::failure);changed=true;}
+            if(player==null){player=new XiaomiPlayer(runtime,next.renderHolder(),next.getDisplayContext());player.whenFailed(this::failure);changed=true;}
             if(changed)attach();else refresh();
         }catch(Exception e){failure(e);}
     }
     private void attach(){if(player==null||owner==null||!owner.surface)return;try{
-        player.surface(owner.getSurfaceHolder());android.graphics.Rect r=owner.getSurfaceHolder().getSurfaceFrame();Display display=owner.display();
+        SurfaceHolder holder=owner.renderHolder();player.surface(holder);android.graphics.Rect r=holder.getSurfaceFrame();Display display=owner.display();
         player.surfaceChanged(r.width(),r.height(),display==null?60:display.getRefreshRate());
         boolean show=canRun();player.running(show);
         player.send((getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES?"Night":"Day");
@@ -72,6 +72,7 @@ public class XiaomiWallpaper extends WallpaperService implements DisplayManager.
         if(next!=1&&pendingLock!=null){main.removeCallbacks(pendingLock);pendingLock=null;}
         if(next!=0||force)clearPendingAod();
         if(!force&&mode==next)return;
+        if(owner!=null&&owner.portrait!=null)owner.portrait.scene(next,!force);
         boolean waking=next==1&&(mode==0||pendingLock!=null)&&owner!=null&&!owner.isPreview();mode=next;
         if(waking){
             if(pendingLock!=null)return;
@@ -94,7 +95,7 @@ public class XiaomiWallpaper extends WallpaperService implements DisplayManager.
         send((force?new String[]{"ForceAOD","ForceLock","ForceLand"}:new String[]{"AOD","Lock","Desk"})[mode]);
     }
     private boolean canRun(){if(owner==null||!owner.surface||!owner.visible||(!owner.isPreview()&&backdropCovered))return false;Display d=owner.display();if(d==null)return false;return d.getState()!=Display.STATE_OFF&&d.getState()!=Display.STATE_UNKNOWN;}
-    private void refresh(){if(player==null)return;try{boolean show=canRun();player.running(show);if(show&&pendingAod&&mode==0){clearPendingAod();send("AOD");}}catch(Exception e){failure(e);}}
+    private void refresh(){if(player==null)return;try{boolean show=canRun();if(owner!=null&&owner.portrait!=null)owner.portrait.visible(show);player.running(show);if(show&&pendingAod&&mode==0){clearPendingAod();send("AOD");}}catch(Exception e){failure(e);}}
     private void sendOffset(){if(owner!=null&&owner.offset>=0)send("Offset_"+XiaomiDesktopMotion.offset(owner.offset,desktopAmplitude));}
     private void queueOffset(SceneEngine engine,float value){
         // Keep intermediate samples; debouncing to the final page loses motion.
@@ -110,14 +111,43 @@ public class XiaomiWallpaper extends WallpaperService implements DisplayManager.
         if(player!=null)out.println("  player "+player.status());
         for(SceneEngine e:engines){Display d=e.display();out.println("  owner="+(e==owner)+" preview="+e.isPreview()+" surface="+e.surface+" visible="+e.visible+" display="+(d==null?-1:d.getState())+" offset="+e.offset);}
     }
-    public void onDisplayAdded(int id){refresh();}public void onDisplayRemoved(int id){refresh();}public void onDisplayChanged(int id){updateMode(false);refresh();}
+    public void onDisplayAdded(int id){refresh();}public void onDisplayRemoved(int id){refresh();}public void onDisplayChanged(int id){for(SceneEngine engine:engines)if(engine.portrait!=null&&engine.display()!=null&&engine.display().getDisplayId()==id)engine.portrait.rotation(engine.display().getRotation());updateMode(false);refresh();}
     @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);send((c.uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES?"Night":"Day");}
     final class SceneEngine extends Engine {
         boolean surface,visible;float offset=-1;
+        PortraitSurface portrait;PortraitSurface.Input input;SurfaceHolder renderedHolder;int generation;
+        BroadcastReceiver layoutReceiver,colorLayout;
+        final AmbientAnchor anchor=new AmbientAnchor();
+        SurfaceHolder renderHolder(){return renderedHolder==null?getSurfaceHolder():renderedHolder;}
+        void region(AodRegion area){if(input!=null&&anchor.update(area,0,input.width,input.height))portrait.offset(anchor.sceneX(),anchor.sceneY());}
+
         Display display(){return Build.VERSION.SDK_INT>=30?getDisplayContext().getDisplay():displays.getDisplay(Display.DEFAULT_DISPLAY);}
-        @Override public void onCreate(SurfaceHolder h){super.onCreate(h);engines.add(this);setOffsetNotificationsEnabled(true);}
-        @Override public void onSurfaceChanged(SurfaceHolder h,int f,int w,int height){super.onSurfaceChanged(h,f,w,height);surface=true;boolean same=owner==this;select();if(same)attach();}
-        @Override public void onSurfaceDestroyed(SurfaceHolder h){surface=false;if(owner==this&&player!=null)try{player.surfaceDestroyed();}catch(Exception e){failure(e);}select();super.onSurfaceDestroyed(h);}
+        @Override public void onCreate(SurfaceHolder h){super.onCreate(h);engines.add(this);setOffsetNotificationsEnabled(true);
+            Display d=display();if(!isPreview()&&d!=null&&d.getDisplayId()==0&&d.getMode().getPhysicalWidth()<d.getMode().getPhysicalHeight()){
+                android.graphics.Point size=new android.graphics.Point();d.getRealSize(size);portrait=new PortraitSurface(size.x,size.y);portrait.offset(0,.5f-AmbientAnchor.DEFAULT_Y);
+                if(!RootBridge.colorOs(XiaomiWallpaper.this)){
+                    if(Build.VERSION.SDK_INT>=34)layoutReceiver=AospHandoffTransport.install(XiaomiWallpaper.this,e->{if(AospHandoffTransport.ACTION_LAYOUT.equals(e.action))region(AospClockTracker.region(e.extras));});
+                }else{
+                    colorLayout=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(ColorOsBridge.ACTION_LAYOUT.equals(i.getAction())&&i.getIntExtra("version",0)==1)region(AospClockTracker.region(i.getExtras()));}};
+                    if(Build.VERSION.SDK_INT>=33)registerReceiver(colorLayout,new IntentFilter(ColorOsBridge.ACTION_LAYOUT),ColorOsBridge.SENDER_PERMISSION,null,Context.RECEIVER_EXPORTED);
+                    else registerReceiver(colorLayout,new IntentFilter(ColorOsBridge.ACTION_LAYOUT),ColorOsBridge.SENDER_PERMISSION,null);
+                }
+            }
+        }
+        @Override public void onSurfaceChanged(SurfaceHolder h,int f,int w,int height){super.onSurfaceChanged(h,f,w,height);
+            if(portrait==null){surface=true;boolean same=owner==this;select();if(same)attach();return;}
+            int token=++generation;Display d=display();portrait.attach(h.getSurface(),w,height,d==null?0:d.getRotation(),value->{
+                if(token!=generation||!engines.contains(this))return;
+                if(value==null){
+                    PortraitSurface failed=portrait;portrait=null;input=null;renderedHolder=null;
+                    if(owner==this&&player!=null)try{player.running(false);player.surfaceDestroyed();}catch(Exception failure){failure(failure);}
+                    surface=true;boolean same=owner==this;select();if(same)attach();if(failed!=null)failed.close();return;
+                }
+                boolean first=input==null||input.surface!=value.surface;input=value;renderedHolder=PortraitSurface.holder(h,value);surface=true;
+                if(first||owner!=this){boolean same=owner==this;select();if(same)attach();}else refresh();
+            });
+        }
+        @Override public void onSurfaceDestroyed(SurfaceHolder h){generation++;if(portrait!=null){surface=false;portrait.detach();refresh();super.onSurfaceDestroyed(h);return;}surface=false;if(owner==this&&player!=null)try{player.surfaceDestroyed();}catch(Exception e){failure(e);}select();super.onSurfaceDestroyed(h);}
         @Override public void onVisibilityChanged(boolean value){visible=value;select();updateMode(false);refresh();}
         @Override public void onOffsetsChanged(float x,float y,float xs,float ys,int xp,int yp){float value=((int)(Math.max(0,Math.min(1,x))*1000f))/10f;if(offset==value)return;offset=value;if(owner==this)queueOffset(this,value);}
         public void onAmbientModeChanged(boolean value,long duration){ambient=value;updateMode(false);refresh();}
@@ -129,7 +159,7 @@ public class XiaomiWallpaper extends WallpaperService implements DisplayManager.
             }
             return super.onCommand(action,x,y,z,extras,result);
         }
-        @Override public void onDestroy(){engines.remove(this);surface=false;visible=false;select();super.onDestroy();}
+        @Override public void onDestroy(){generation++;if(layoutReceiver!=null)unregisterReceiver(layoutReceiver);if(colorLayout!=null)unregisterReceiver(colorLayout);engines.remove(this);surface=false;visible=false;select();if(portrait!=null)portrait.close();super.onDestroy();}
     }
     @Override public void onDestroy(){destroyed=true;displays.unregisterDisplayListener(this);unregisterReceiver(screen);
         main.removeCallbacksAndMessages(null);

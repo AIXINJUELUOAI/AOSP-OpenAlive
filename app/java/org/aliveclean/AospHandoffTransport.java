@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 
 /** Explicit, sender-attributed delivery; unlike wallpaper commands this does not require a wallpaperTarget window. */
 public final class AospHandoffTransport {
+    static final String ACTION_LAYOUT="org.aliveclean.aosp.CLOCK_LAYOUT";
     private static final String ACTION="org.aliveclean.aosp.HANDOFF";
     private static final String SYSTEM_UI="com.android.systemui";
     private AospHandoffTransport() {}
@@ -41,7 +42,7 @@ public final class AospHandoffTransport {
                 try{
                     String command=intent.getStringExtra("command");
                     if(!AospSleepHandoff.ACTION_PREPARE.equals(command)&&!AospSleepHandoff.ACTION_PREPARE_WAKE.equals(command)
-                            &&!AospSleepHandoff.ACTION_CANCEL.equals(command))return;
+                            &&!AospSleepHandoff.ACTION_CANCEL.equals(command)&&!ACTION_LAYOUT.equals(command))return;
                     Bundle extras=intent.getBundleExtra("payload");
                     if(extras!=null)receive.accept(new Envelope(command,extras));
                 }catch(RuntimeException malformed){/* An invalid message never changes the Engine's current episode. */}

@@ -12,6 +12,11 @@ public final class CleanWallpaper extends WallpaperService {
     @Override public Engine onCreateEngine(){return new SceneEngine();}
     final class SceneEngine extends Engine implements SceneChannel.Listener {
         RenderLoop renderer;
+        PortraitSurface portrait;
+        android.view.Surface portraitInput;
+        int surfaceGeneration,portraitWidth,portraitHeight;
+        boolean hasSurface;
+
         private WallpaperColors colors,pendingColors;
         private boolean destroyed;
         private long pendingColorRevision=-1;
@@ -41,6 +46,7 @@ public final class CleanWallpaper extends WallpaperService {
         final Runnable handoffExpired=()->{clearHandoff();update();refreshVisibility();};
         private void clearHandoff(){AospSleepHandoff.Request old=handoff;handoff=null;platformHandler.removeCallbacks(handoffExpired);if(renderer!=null)renderer.clearHandoff();if(old!=null)old.cancel();}
         private void acceptHandoff(String action,Bundle extras){
+            if(AospHandoffTransport.ACTION_LAYOUT.equals(action)){region(AospClockTracker.region(extras));return;}
             if(AospSleepHandoff.ACTION_CANCEL.equals(action)){
                 if(handoff!=null&&extras!=null&&handoff.token.equals(extras.getString("token")))clearHandoff();
                 update();refreshVisibility();return;
@@ -81,7 +87,7 @@ public final class CleanWallpaper extends WallpaperService {
         final android.hardware.display.DisplayManager.DisplayListener displays=new android.hardware.display.DisplayManager.DisplayListener(){
             public void onDisplayAdded(int id){refreshVisibility();}
             public void onDisplayRemoved(int id){refreshVisibility();}
-            public void onDisplayChanged(int id){if(id==engineDisplayId()){update();refreshVisibility();}}
+            public void onDisplayChanged(int id){if(id==engineDisplayId()){if(portrait!=null){android.view.Display d=engineDisplay();if(d!=null)portrait.rotation(d.getRotation());}update();refreshVisibility();}}
         };
         final android.database.ContentObserver area=new android.database.ContentObserver(new android.os.Handler(android.os.Looper.getMainLooper())){
             @Override public void onChange(boolean selfChange){readOfficialRegion();}
@@ -103,6 +109,8 @@ public final class CleanWallpaper extends WallpaperService {
             super.onCreate(holder);if(!isPreview())new Thread(()->{try{AppliedSceneStore.prepare(CleanWallpaper.this);}catch(java.io.IOException failure){android.util.Log.w("AliveClean","Boot scene unavailable",failure);}},"AliveScenePrepare").start();
             aosp=!RootBridge.colorOs(CleanWallpaper.this);renderer=new RenderLoop(CleanWallpaper.this,isPreview()?SceneOptions.DRAFT:SceneOptions.APPLIED);
             renderer.onColors((snapshot,value)->platformHandler.post(()->publishColors(snapshot,value)));
+            android.view.Display initialDisplay=engineDisplay();
+            if(!isPreview()&&initialDisplay!=null&&initialDisplay.getDisplayId()==0){android.view.Display.Mode m=initialDisplay.getMode();if(m.getPhysicalWidth()<m.getPhysicalHeight()){android.graphics.Point p=new android.graphics.Point();initialDisplay.getRealSize(p);portrait=new PortraitSurface(p.x,p.y);renderer.presentedBy(portrait);}}
             readWallpaperDim();
             if(aosp&&!isPreview()&&android.os.Build.VERSION.SDK_INT>=34)try{handoffReceiver=AospHandoffTransport.install(CleanWallpaper.this,e->acceptHandoff(e.action,e.extras));}catch(RuntimeException e){android.util.Log.w("AliveClean","AOSP handoff receiver unavailable",e);}
             try{getContentResolver().registerContentObserver(android.provider.Settings.Secure.getUriFor("oplus_customize_settings_dark_wallpaper"),false,dimSetting);dimObserverRegistered=true;
@@ -150,7 +158,7 @@ public final class CleanWallpaper extends WallpaperService {
         }
         private int engineDisplayId(){android.view.Display display=engineDisplay();return display==null?-1:display.getDisplayId();}
         private void readOfficialRegion(){
-            if(isPreview()||renderer==null||receivedLayout)return;
+            if(aosp||isPreview()||renderer==null||receivedLayout)return;
             try{
                 android.view.Display display=engineDisplay();
                 // Flyme's legacy setting contains no display identity; use it only on the main display.
@@ -178,7 +186,16 @@ public final class CleanWallpaper extends WallpaperService {
             catch(RuntimeException error){android.util.Log.w("AliveClean","Wallpaper dim setting unavailable",error);}
             renderer.vivoDarkWallpaper(dim);
         }
-        @Override public void onSurfaceChanged(SurfaceHolder h,int format,int w,int height){super.onSurfaceChanged(h,format,w,height);{if(Diagnostics.TRACE)android.util.Log.i("AliveClean","Surface changed "+w+"x"+height);}update();renderer.attach(h.getSurface(),w,height);readOfficialRegion();}
+        @Override public void onSurfaceChanged(SurfaceHolder h,int format,int w,int height){
+            super.onSurfaceChanged(h,format,w,height);hasSurface=true;int generation=++surfaceGeneration;update();
+            if(portrait==null){renderer.attach(h.getSurface(),w,height);readOfficialRegion();return;}
+            android.view.Display display=engineDisplay();portrait.attach(h.getSurface(),w,height,display==null?0:display.getRotation(),input->{
+                if(destroyed||!hasSurface||surfaceGeneration!=generation)return;
+                if(input==null){clearHandoff();PortraitSurface failed=portrait;portrait=null;portraitInput=null;renderer.fallback(h.getSurface(),w,height,failed);return;}
+                if(portraitInput!=input.surface){portraitInput=input.surface;portraitWidth=input.width;portraitHeight=input.height;renderer.attach(input.surface,input.width,input.height);}
+                renderer.outputAvailable(true);readOfficialRegion();refreshVisibility();
+            });
+        }
         private void refreshVisibility(){
             android.view.Display display=engineDisplay();
             int state=display==null?android.view.Display.STATE_UNKNOWN:display.getState();
@@ -213,9 +230,13 @@ public final class CleanWallpaper extends WallpaperService {
         }
         @Override public void onTouchEvent(android.view.MotionEvent event){
             android.graphics.Rect frame=getSurfaceHolder().getSurfaceFrame();
-            if(renderer!=null&&frame.width()>0&&frame.height()>0)renderer.touch(event.getActionMasked(),event.getX()/frame.width(),event.getY()/frame.height());
+            if(renderer!=null&&frame.width()>0&&frame.height()>0){
+                float x=event.getX()/frame.width(),y=event.getY()/frame.height();android.view.Display d=engineDisplay();
+                if(portrait!=null&&d!=null&&portraitWidth>0&&portraitHeight>0){x=(x-.5f)*PortraitGeometry.scaleX(frame.width(),frame.height(),portraitWidth,portraitHeight,d.getRotation())+.5f;y=(y-.5f)*PortraitGeometry.scaleY(frame.width(),frame.height(),portraitWidth,portraitHeight,d.getRotation())+.5f;float px=PortraitGeometry.x(x,y,d.getRotation()),py=PortraitGeometry.y(x,y,d.getRotation());x=px;y=py;}
+                renderer.touch(event.getActionMasked(),x,y);
+            }
         }
-        @Override public void onSurfaceDestroyed(SurfaceHolder h){clearHandoff();renderer.detach();super.onSurfaceDestroyed(h);}
+        @Override public void onSurfaceDestroyed(SurfaceHolder h){hasSurface=false;surfaceGeneration++;if(portrait!=null){renderer.outputAvailable(false);portrait.detach();}else{clearHandoff();renderer.detach();}super.onSurfaceDestroyed(h);}
         @Override public void onDestroy(){destroyed=true;pendingColors=null;clearHandoff();if(handoffReceiver!=null)unregisterReceiver(handoffReceiver);platformHandler.removeCallbacksAndMessages(null);SceneChannel.remove(this);displayManager.unregisterDisplayListener(displays);unregisterReceiver(state);unregisterReceiver(scenes);if(regionObserverRegistered)getContentResolver().unregisterContentObserver(area);if(dimObserverRegistered)getContentResolver().unregisterContentObserver(dimSetting);renderer.close();super.onDestroy();}
     }
 }

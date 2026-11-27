@@ -153,7 +153,7 @@ public final class AospSleepHandoff {
             }
         };
         final ComponentCallbacks configuration=new ComponentCallbacks(){
-            public void onConfigurationChanged(Configuration value){cancel("configuration");}
+            public void onConfigurationChanged(Configuration value){checkDisplay();}
             public void onLowMemory(){}
         };
         int rotation,width,height;
@@ -164,11 +164,18 @@ public final class AospSleepHandoff {
                 if(id!=Display.DEFAULT_DISPLAY||!active)return;
                 try{
                     View value=view();Display display=value==null?null:value.getDisplay();
-                    if(display==null||(display.getState()!=Display.STATE_ON&&display.getState()!=Display.STATE_DOZE)
-                            ||display.getRotation()!=rotation||value.getWidth()!=width||value.getHeight()!=height)cancel("display-config");
+                    if(display==null||(display.getState()!=Display.STATE_ON&&display.getState()!=Display.STATE_DOZE))cancel("display-config");
+                    else checkDisplay();
                 }catch(RuntimeException|ReflectiveOperationException unknown){cancel("display-unknown");}
             }
         };
+        void checkDisplay(){
+            if(!active)return;
+            try{View value=view();Display d=value==null?null:value.getDisplay();
+                if(d==null||d.getDisplayId()!=0||!PortraitGeometry.sameDisplay(width,height,value.getWidth(),value.getHeight())){cancel("display-size");return;}
+                rotation=d.getRotation();width=value.getWidth();height=value.getHeight();
+            }catch(ReflectiveOperationException|RuntimeException unknown){cancel("display-unknown");}
+        }
         boolean layoutPending;int layoutOriginal;
         int clipEdges;boolean clipKnown,lastClip;
         volatile String traceId;

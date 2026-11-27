@@ -14,6 +14,7 @@ final class AospSystemUi {
         AospColorDelivery.install(loader,XposedBridge::log);
         try{
             final Access access=new Access(loader);
+            AospClockTracker.install(loader,access::clockEligible,XposedBridge::log);
             AospAmbientAccess.deoptimize(access.constructor);
             AospAmbientAccess.hook(access.constructor,new XC_MethodHook(){
                 @Override protected void afterHookedMethod(MethodHookParam call){
@@ -35,8 +36,15 @@ final class AospSystemUi {
     static final class Access implements AospSleepHandoff.Selection {
         volatile Runnable changed=()->{};
         final java.util.Map<Object,Gate> gates=new java.util.WeakHashMap<>();
-        static final class Gate {final Object selected,lock,home;volatile MatchToken match;Gate(Object s,Object l,Object h){selected=s;lock=l;home=h;}}
+        static final class Gate {final Object selected,lock,home;volatile MatchToken match,clockMatch;Gate(Object s,Object l,Object h){selected=s;lock=l;home=h;}}
         public void changes(Runnable listener){changed=listener;}
+        boolean clockEligible(){
+            synchronized(gates){for(Gate g:gates.values())try{
+                MatchToken m=g.clockMatch;
+                if(m!=null&&m.uid/100000==android.os.Process.myUid()/100000&&current.invoke(g.selected)==m.user&&status.get(m.user)==complete&&(!lockIsState||current.invoke(g.lock)==m.lock)&&current.invoke(g.home)==m.home)return true;
+            }catch(Exception ignored){}}
+            return false;
+        }
         public int uid(Object repository){MatchToken token=(MatchToken)token(repository);return token==null?-1:token.uid;}
         public Object token(Object repository){try{Gate g;synchronized(gates){g=gates.get(repository);}if(g==null)return null;MatchToken m=g.match;return m!=null&&current.invoke(g.selected)==m.user&&status.get(m.user)==complete&&(!lockIsState||current.invoke(g.lock)==m.lock)&&current.invoke(g.home)==m.home?m:null;}catch(Exception e){return null;}}
 
@@ -130,7 +138,7 @@ final class AospSystemUi {
             final Gate gate=new Gate(selection,lock,home);synchronized(gates){gates.put(repository,gate);}
             Object transform=Proxy.newProxyInstance(function.getClassLoader(),new Class<?>[]{function},(proxy,method,args)->{
                 if(method.getName().equals("invoke")&&args!=null&&args.length==5){
-                    Object nativeValue=args[0];gate.match=null;
+                    Object nativeValue=args[0];gate.match=null;gate.clockMatch=null;
                     try{
                         Object model=args[3];
                         if(model==null||current.invoke(selection)!=model||status.get(model)!=complete)return nativeValue;
@@ -149,7 +157,11 @@ final class AospSystemUi {
                             &&setting(secure,user,"doze_always_on")==1
                             &&current.invoke(selection)==model&&status.get(model)==complete
                             &&(!lockIsState||current.invoke(lock)==args[1])&&current.invoke(home)==args[2];
-                        if(own&&"org.aliveclean.CleanWallpaper".equals(actual.getServiceName())){android.content.pm.ApplicationInfo app=(android.content.pm.ApplicationInfo)android.content.pm.PackageManager.class.getMethod("getApplicationInfoAsUser",String.class,int.class,int.class).invoke(context.getPackageManager(),"org.aliveclean",0,user);gate.match=new MatchToken(model,args[1],args[2],app.uid,actualId,lockId);}
+                        if(own){
+                            android.content.pm.ApplicationInfo app=(android.content.pm.ApplicationInfo)android.content.pm.PackageManager.class.getMethod("getApplicationInfoAsUser",String.class,int.class,int.class).invoke(context.getPackageManager(),"org.aliveclean",0,user);
+                            gate.clockMatch=new MatchToken(model,args[1],args[2],app.uid,actualId,lockId);
+                            if("org.aliveclean.CleanWallpaper".equals(actual.getServiceName()))gate.match=gate.clockMatch;
+                        }
                         return own?Boolean.TRUE:nativeValue;
                     }catch(Exception unknown){return nativeValue;}finally{changed.run();}
                 }

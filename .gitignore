@@ -67,3 +67,4 @@ __pycache__/
 !/tools/ui-api/
 
 !/tools/check_aosp_platform.py
+!/tools/check_portrait_surface.py

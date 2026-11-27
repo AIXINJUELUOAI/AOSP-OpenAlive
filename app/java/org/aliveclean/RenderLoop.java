@@ -72,7 +72,9 @@ final class RenderLoop {
         }
         boolean moving=vivo!=null?vivo.transitionActive():cosmic!=null?cosmic.motion().active():
             motion!=null&&(motion.transitionActive()||textureMotion.active()||frameMotion!=null&&frameMotion.active());
-        frameHandoff.swapped(mode,SystemClock.uptimeMillis(),moving);
+        final int submittedMode=mode;final AospSleepHandoff.Request request=handoff;
+        Runnable presented=()->handler.post(()->{if(handoff==request)frameHandoff.swapped(submittedMode,SystemClock.uptimeMillis(),moving);});
+        if(output==null)frameHandoff.swapped(mode,SystemClock.uptimeMillis(),moving);else if(request!=null)output.afterFrame(submittedFrame,presented);
     }
     private long clockToken,seenClockToken;
     private long modeChangedAt=SystemClock.uptimeMillis();
@@ -80,6 +82,18 @@ final class RenderLoop {
     private final AodMotionWindow aodMotion=new AodMotionWindow();
     private final boolean preview;
     private final boolean aosp;
+    private final AmbientAnchor anchor=new AmbientAnchor();
+    private PortraitSurface output;
+    private boolean outputAvailable=true;
+    private long submittedFrame;
+    void presentedBy(PortraitSurface value){output=value;outputAvailable=false;}
+    void outputAvailable(boolean value){handler.post(()->{if(outputAvailable==value)return;outputAvailable=value;updateRenderActivity();});}
+    void fallback(Surface surface,int w,int h,PortraitSurface failed){handler.post(()->{
+        release();output=null;outputAvailable=true;if(failed!=null)failed.close();
+        if(surface.isValid())try{init(surface,w,h);updateRenderActivity();}catch(Exception failure){Log.e("AliveClean","Original output recovery",failure);release();}
+    });}
+    private boolean swap(){if(output!=null){submittedFrame=System.nanoTime();EGLExt.eglPresentationTimeANDROID(display,window,submittedFrame);}return EGL14.eglSwapBuffers(display,window);}
+
     private AodRegion aodRegion;
     private int displayId;
     private volatile boolean closed;
@@ -128,6 +142,10 @@ final class RenderLoop {
             else reportClock(false);
         }
     });}
+    private void reportPresentedClock(){
+        if(output==null){reportClock(true);return;}
+        long token=clockToken;output.afterFrame(submittedFrame,()->handler.post(()->{if(clockToken==token&&mode==1)reportClock(true);}));
+    }
     private void reportClock(boolean submitted){
         handler.removeCallbacks(clockFallback);
         long token=clockToken;clockToken=0;
@@ -138,12 +156,11 @@ final class RenderLoop {
         handler.post(()->{displayId=display;aodRegion=region;applyAodRegion();schedule();});
     }
     private void applyAodRegion(){
-        if(aosp){if(cosmic!=null)AospScenePolicy.position(cosmic.motion());return;} // The dynamic and photo paths share the 45%-height endpoint.
-        if(cosmic!=null&&aodRegion!=null&&aodRegion.fits(displayId,width,height))cosmic.motion().follow(aodRegion.sceneX(),aodRegion.sceneY());
-        if(motion!=null&&aodRegion!=null&&aodRegion.fits(displayId,width,height)){
-            if(frameMotion==null)motion.followClock(aodRegion.sceneX(),aodRegion.sceneY());
-            else frameMotion.followClock(aodRegion.sceneX(),aodRegion.sceneY());
-        }
+        anchor.update(aodRegion,displayId,width,height);
+        if(cosmic instanceof CosmicRenderer)cosmic.motion().follow(anchor.sceneX(),anchor.sceneY());
+        if(motion!=null){motion.followClock(anchor.sceneX(),anchor.sceneY());if(frameMotion!=null)frameMotion.aodPosition(anchor.sceneX(),anchor.sceneY());}
+        // Full compositions keep their internal layout; move the complete canvas about its center.
+        if(output!=null)output.offset(motion!=null||cosmic instanceof CosmicRenderer?0:anchor.sceneX(),motion!=null||cosmic instanceof CosmicRenderer?0:anchor.sceneY());
     }
     private void finishAwakePose(){
         if(vivo!=null)vivo.finish();
@@ -166,9 +183,9 @@ final class RenderLoop {
         if(cosmic!=null&&mode!=next){cosmic.motion().change(next,animate);cosmicUntil=System.nanoTime()+5_000_000_000L;}
         // Apply the wake target and scene together, before any frame can be submitted.
         if(vivo!=null&&(mode!=next||lightSnapshot)){vivo.transition(next,animate,vivoDarkWallpaper?.76f:1f,vivoAodMask);vivo.visible(renderingVisible());}
-        mode=next;updateCosmicLifecycle();if(textureMotion!=null){textureMotion.change(next,animate);textureMotion.pause(next==0&&!renderingVisible());}if(motion!=null){if(frameMotion!=null){frameMotion.change(next,motion);if(!animate)frameMotion.finish();if(!renderingVisible())frameMotion.pause(true);}motion.change(next);if(!animate)motion.finish();if(!renderingVisible())motion.pause(true);}schedule();
+        mode=next;if(output!=null)output.scene(next,animate);updateCosmicLifecycle();if(textureMotion!=null){textureMotion.change(next,animate);textureMotion.pause(next==0&&!renderingVisible());}if(motion!=null){if(frameMotion!=null){frameMotion.change(next,motion);if(!animate)frameMotion.finish();if(!renderingVisible())frameMotion.pause(true);}motion.change(next);if(!animate)motion.finish();if(!renderingVisible())motion.pause(true);}schedule();
     }
-    private boolean renderingVisible(){return visible&&!backdropCovered&&!displaySuspended;}
+    private boolean renderingVisible(){return visible&&!backdropCovered&&!displaySuspended&&outputAvailable;}
     void displaySuspended(boolean value){handler.post(()->{
         if(displaySuspended==value)return;
         if(value&&renderingVisible()){
@@ -180,6 +197,7 @@ final class RenderLoop {
     void visible(boolean value){handler.post(()->{if(visible==value)return;visible=value;updateRenderActivity();});}
     private void updateRenderActivity(){
         boolean active=renderingVisible();
+        if(output!=null)output.visible(active);
         if(vivo!=null)vivo.visible(active);if(cosmic!=null)cosmic.motion().pause();updateCosmicLifecycle();
         if(textureMotion!=null)textureMotion.pause(!active&&mode==0);
         if(motion!=null)motion.pause(!active);if(frameMotion!=null)frameMotion.pause(!active);stopFrames();
@@ -213,7 +231,7 @@ final class RenderLoop {
             Surface surface=attachedSurface;release();
             if(surface!=null&&surface.isValid()){init(surface,width,height);schedule();}return;
         }if(motion!=null){motion.close();motion=null;}closeFrame();closeCosmic();if(scene!=0)NativeScene.destroy(scene);scene=0;GLES30.glDeleteTextures(1,new int[]{photo},0);photo=0;clearAuxiliary();if(options.cosmic==0)photo=loadPhoto(options.photo,true);createScene(options);schedule();}catch(Exception e){Log.e("AliveClean","Scene reload failed",e);release();}}
-    void close(){if(closed)return;closed=true;preferences.unregisterOnSharedPreferenceChangeListener(changes);handler.post(()->{release();thread.quitSafely();});}
+    void close(){if(closed)return;closed=true;preferences.unregisterOnSharedPreferenceChangeListener(changes);handler.post(()->{release();if(output!=null)output.close();thread.quitSafely();});}
     private void schedule(){if(renderingVisible()&&(scene!=0||cosmic!=null||vivo!=null)&&choreographer!=null&&!framePosted){framePosted=true;choreographer.postFrameCallback(frame);}}
     private void onVsync(long time){framePosted=false;frameTime=time;handler.post(renderTask);}
     private void stopFrames(){if(choreographer!=null)choreographer.removeFrameCallback(frame);framePosted=false;handler.removeCallbacks(renderTask);}
@@ -239,7 +257,7 @@ final class RenderLoop {
                 try(VivoImages images=VivoImages.load(context,runtime,options.vivo)){
                     vivo=new VivoEngineScene(runtime,options.vivo,width,height,images.photos,images.subject,images.paint,preview,()->handler.post(()->schedule()));
                 }
-                vivo.transition(mode,false,vivoDarkWallpaper?.76f:1f,vivoAodMask);vivo.visible(renderingVisible());pacer.reset();return;
+                vivo.transition(mode,false,vivoDarkWallpaper?.76f:1f,vivoAodMask);vivo.visible(renderingVisible());applyAodRegion();pacer.reset();return;
             }catch(Exception e){throw new IOException("Vivo engine initialization failed",e);}
         }
         cosmicContinuousAod=options.cosmicContinuousAod;cosmicContinuousHome=options.cosmicContinuousHome;
@@ -296,7 +314,7 @@ final class RenderLoop {
     }
     private void clearAuxiliary(){GLES30.glDeleteTextures(auxiliary.length,auxiliary,0);java.util.Arrays.fill(auxiliary,0);}
     private void init(Surface surface,int w,int h)throws IOException{
-        SceneOptions options=new SceneOptions(preferences);attachedSurface=surface;
+        SceneOptions options=new SceneOptions(preferences);attachedSurface=surface;if(output!=null)output.wideColor(options.vivo!=null);
         width=w;height=h;display=EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
         int[] version=new int[2];if(!EGL14.eglInitialize(display,version,0,version,1))throw new IllegalStateException("eglInitialize");
         EGLConfig[] configs=new EGLConfig[1];int[] count=new int[1];
@@ -331,7 +349,7 @@ final class RenderLoop {
     }
     private void render(long time){
         if(!renderingVisible()||(scene==0&&cosmic==null&&vivo==null))return;
-        if(vivo!=null){try{vivo.draw();if(!EGL14.eglSwapBuffers(display,window))throw new IllegalStateException("Vivo EGL swap failed");swapped();if(clockToken!=0)reportClock(false);if(vivo.transitionActive())schedule();}catch(Exception e){Log.e("AliveClean","Vivo frame failed",e);release();}return;}
+        if(vivo!=null){try{vivo.draw();if(!swap())throw new IllegalStateException("Vivo EGL swap failed");swapped();if(clockToken!=0)reportClock(false);if(vivo.transitionActive())schedule();}catch(Exception e){Log.e("AliveClean","Vivo frame failed",e);release();}return;}
         if(cosmic!=null){
             try{
                 boolean continuous=preview||(mode==0?cosmicContinuousAod:cosmicContinuousHome);
@@ -341,7 +359,7 @@ final class RenderLoop {
                 boolean moving=cosmic.motion().active()||(!ownsTiming&&(continuous||time<cosmicUntil));
                 if(pacer.due(time)||!moving){
                     cosmic.render();
-                    if(!EGL14.eglSwapBuffers(display,window))throw new IllegalStateException("Cosmic EGL swap failed");swapped();
+                    if(!swap())throw new IllegalStateException("Cosmic EGL swap failed");swapped();
                 }
                 if(moving)schedule();
             }catch(Exception e){Log.e("AliveClean","Cosmic frame failed",e);release();}
@@ -364,8 +382,8 @@ final class RenderLoop {
             if(pacer.due(time)||!moving){
                 if(!NativeScene.effects(scene,frameMotion==null?textureMotion.packet():frameSample.textures))throw new IllegalStateException("Invalid texture effect packet");
                 if(!NativeScene.render(scene,photo,decorator,aspect,frameMotion==null?motion.packet():frameSample.base))throw new IllegalStateException("Invalid native frame packet");
-                if(!EGL14.eglSwapBuffers(display,window))throw new IllegalStateException("EGL swap error "+EGL14.eglGetError());
-                swapped();if(clockToken!=0&&mode==1){if(frameMotion==null)reportClock(false);else if(frameSample.expanded)reportClock(true);}
+                if(!swap())throw new IllegalStateException("EGL swap error "+EGL14.eglGetError());
+                swapped();if(clockToken!=0&&mode==1){if(frameMotion==null)reportClock(false);else if(frameSample.expanded)reportPresentedClock();}
                 if(frameMotion!=null){
                     if(Diagnostics.TRACE){long wait=SystemClock.uptimeMillis()-frameSample.capturedAt;if(wait>80)Log.i("AliveClean","Frame sample mask="+frameSample.mask+" waitMs="+wait);}
                     frameSample.clear();

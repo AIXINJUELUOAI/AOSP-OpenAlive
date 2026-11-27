@@ -384,15 +384,52 @@ def _flatten_white(value,prefix=''):
 _flatten_white(json.loads((ROOT/'app/assets/cosmic/v15.json').read_text(encoding='utf-8')))
 _white=OUT/'white.properties';_white.parent.mkdir(parents=True,exist_ok=True);_white.write_text('\n'.join(n+'='+v for n,v in _flat.items()),encoding='utf-8')
 
+# Native clock movement is captured from real predraw geometry, not from a replacement clock/timer.
+FILES['android/graphics/Point.java']='package android.graphics;public class Point {public int x,y;}'
+FILES['android/graphics/Rect.java']='''package android.graphics;public class Rect {public int left,top,right,bottom;public void set(int a,int b,int c,int d){left=a;top=b;right=c;bottom=d;}public void set(Rect r){set(r.left,r.top,r.right,r.bottom);}public void setEmpty(){set(0,0,0,0);}public boolean equals(Object o){if(!(o instanceof Rect))return false;Rect r=(Rect)o;return left==r.left&&top==r.top&&right==r.right&&bottom==r.bottom;}public int hashCode(){return left+top+right+bottom;}}'''
+FILES['android/view/ViewTreeObserver.java']='''package android.view;public class ViewTreeObserver {public interface OnPreDrawListener {boolean onPreDraw();}public OnPreDrawListener listener;public void addOnPreDrawListener(OnPreDrawListener l){listener=l;}public void removeOnPreDrawListener(OnPreDrawListener l){if(listener==l)listener=null;}public boolean isAlive(){return true;}public void draw(){if(listener!=null)listener.onPreDraw();}}'''
+FILES['android/view/Display.java']='''package android.view;public class Display {public static final int DEFAULT_DISPLAY=0,STATE_ON=2,STATE_DOZE=3,STATE_DOZE_SUSPEND=4;public int id,state=STATE_DOZE,w=1000,h=2000;public int getDisplayId(){return id;}public int getState(){return state;}public void getRealSize(android.graphics.Point p){p.x=w;p.y=h;}}'''
+FILES['android/view/View.java']=FILES['android/view/View.java'].replace('public class View {','''public class View {public final ViewTreeObserver observer=new ViewTreeObserver();public int x=400,y=200,w=100,h=200;public boolean shown=true,layout;private android.content.Context context;public android.content.Context getContext(){if(context==null)context=new android.content.Context();return context;}public View getRootView(){return parent==null?this:parent.getRootView();}public ViewTreeObserver getViewTreeObserver(){return observer;}public boolean isShown(){return shown;}public float getAlpha(){return alpha;}public boolean isLayoutRequested(){return layout;}public void getLocationOnScreen(int[] xy){xy[0]=x;xy[1]=y;}''').replace('return 100;}public int getHeight(){return 200;','return w;}public int getHeight(){return h;')
+FILES['android/os/Bundle.java']='''package android.os;public class Bundle {private final java.util.Map<String,Integer> values=new java.util.HashMap<>();public void putInt(String k,int v){values.put(k,v);}public int getInt(String k){return getInt(k,0);}public int getInt(String k,int d){return values.getOrDefault(k,d);}}'''
+FILES['org/aliveclean/AospHandoffTransport.java']='''package org.aliveclean;public class AospHandoffTransport {static android.os.Bundle identityOptions(){return new android.os.Bundle();}static int sentUid(android.content.BroadcastReceiver r){return r.senderUid;}static String sentPackage(android.content.BroadcastReceiver r){return r.senderPackage;}public static final String ACTION_LAYOUT="layout";public static int sends;public static android.os.Bundle last;public static void send(android.content.Context c,String action,android.os.Bundle b){sends++;last=b;}}'''
+FILES['org/aliveclean/AospClockTrackerTest.java']='''package org.aliveclean;
+import android.view.*;import de.robv.android.xposed.*;import java.lang.reflect.*;import com.android.keyguard.ClockEventController;import com.android.systemui.plugins.keyguard.ui.clocks.*;
+public class AospClockTrackerTest {
+ static int checks;static boolean selected=true;static void check(boolean v){checks++;if(!v)throw new AssertionError("clock "+checks);}
+ static Method doze;static void amount(ClockEventController c,float a)throws Throwable{XC_MethodHook.MethodHookParam p=XposedBridge.before(doze,null,c,a);XposedBridge.finish(p,null,null);}
+ public static void main(String[] args)throws Throwable{
+  AospClockTracker.install(AospClockTrackerTest.class.getClassLoader(),()->selected,s->{});check(XposedBridge.hooks.size()==2);
+  ClockEventController c=new ClockEventController();View small=new View(),large=new View();ViewGroup root=new ViewGroup();small.parent=large.parent=root;small.alpha=0;large.alpha=1;
+  c.clock=new ClockController(){public ClockFaceController getSmallClock(){return ()->small;}public ClockFaceController getLargeClock(){return ()->large;}};
+  doze=ClockEventController.class.getDeclaredMethod("access$handleDoze",ClockEventController.class,float.class);
+  amount(c,.5f);root.observer.draw();check(AospHandoffTransport.sends==0);
+  amount(c,1);root.observer.draw();check(AospHandoffTransport.sends==1);AodRegion region=AospClockTracker.region(AospHandoffTransport.last);check(region!=null&&region.top==200&&region.bottom==400);
+  root.observer.draw();check(AospHandoffTransport.sends==1);large.y+=8;root.observer.draw();check(AospHandoffTransport.sends==2);
+  selected=false;large.y+=8;root.observer.draw();check(AospHandoffTransport.sends==2);selected=true;
+  root.display.id=1;root.observer.draw();check(AospHandoffTransport.sends==2);root.display.id=0;
+  root.display.w=2000;root.display.h=1000;root.observer.draw();check(AospHandoffTransport.sends==2);root.display.w=1000;root.display.h=2000;
+  root.display.state=Display.STATE_ON;root.observer.draw();check(AospHandoffTransport.sends==2);root.display.state=Display.STATE_DOZE_SUSPEND;root.observer.draw();check(AospHandoffTransport.sends==3);
+  large.layout=true;large.y+=8;root.observer.draw();check(AospHandoffTransport.sends==3);large.layout=false;root.observer.draw();check(AospHandoffTransport.sends==4);
+  amount(c,0);check(root.observer.listener==null);large.y+=8;root.observer.draw();check(AospHandoffTransport.sends==4);
+  c.isPreview=true;amount(c,1);check(root.observer.listener==null);c.isPreview=false;
+  amount(c,1);root.observer.draw();check(AospHandoffTransport.sends==5);
+  ViewGroup replacement=new ViewGroup();View next=new View();next.parent=replacement;next.alpha=1;
+  c.clock=new ClockController(){public ClockFaceController getSmallClock(){return ()->next;}public ClockFaceController getLargeClock(){return ()->next;}};
+  Method set=ClockEventController.class.getDeclaredMethod("setClock",ClockController.class);XC_MethodHook.MethodHookParam p=XposedBridge.before(set,c,c.clock);XposedBridge.finish(p,null,null);
+  check(root.observer.listener==null);replacement.observer.draw();check(AospHandoffTransport.sends==6);
+  System.out.println("NATIVE_AOD_CLOCK_MOVEMENT_OK checks="+checks);
+ }
+}'''
+
 sources=[]
 for name,text in FILES.items():
  p=OUT/'src'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text,encoding='utf-8');sources.append(p)
-for name in ['AppliedWallpaper','AospAmbientAccess','AospDozeBlur','AospVisualContent','AospColorDelivery','PhotoPalette','PhotoViewport','AppliedSceneStore','AospScenePolicy','WallpaperMotion','WallpaperTransitionTime','CosmicMotion']:sources.append(ROOT/'app/java/org/aliveclean'/(name+'.java'))
+for name in ['AodRegion','AospClockTracker','AppliedWallpaper','AospAmbientAccess','AospDozeBlur','AospVisualContent','AospColorDelivery','PhotoPalette','PhotoViewport','AppliedSceneStore','AospScenePolicy','WallpaperMotion','WallpaperTransitionTime','CosmicMotion']:sources.append(ROOT/'app/java/org/aliveclean'/(name+'.java'))
 classes=OUT/'classes';classes.mkdir(exist_ok=True)
 subprocess.run([str(JDK/('javac'+EXE)),'-encoding','UTF-8','-source','8','-target','8','-d',str(classes),*map(str,sources)],check=True)
 subprocess.run([str(JDK/('java'+EXE)),'-cp',str(classes),'org.aliveclean.AospBindingTest'],check=True)
 
-for test in ['AospDozeBlurTest','AospVisualContentTest','AospColorDeliveryTest','PhotoPaletteTest','AppliedSceneStoreTest']:
+for test in ['AospClockTrackerTest','AospDozeBlurTest','AospVisualContentTest','AospColorDeliveryTest','PhotoPaletteTest','AppliedSceneStoreTest']:
  subprocess.run([str(JDK/('java'+EXE)),'-cp',str(classes),'org.aliveclean.'+test],check=True)
 
 subprocess.run([str(JDK/('java'+EXE)),'-Dwhite.fixture='+str(_white),'-cp',str(classes),'org.aliveclean.WhiteAmbientPositionTest'],check=True)
