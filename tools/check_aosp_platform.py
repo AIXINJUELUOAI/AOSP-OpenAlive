@@ -176,8 +176,8 @@ public class AospVisualContentTest {
  static XC_MethodHook.MethodHookParam pending;
  static void end(Canvas c,boolean error)throws Throwable{XposedBridge.finish(pending,true,error?new Error("native draw"):null);check(c.depth==1&&!c.clipped&&c.alpha==255);if(!error)check(Boolean.TRUE.equals(pending.getResult()));}
  public static void main(String[] args)throws Throwable{
-  String[] episode={"sleep"};boolean[] fade={true};List<String> logs=new ArrayList<>();
-  Runnable refresh=AospVisualContent.install(AospVisualContentTest.class.getClassLoader(),()->episode[0],()->fade[0],v->v.parent==parent,logs::add);
+  String[] episode={"sleep"};boolean[] fade={true},wake={false};List<String> logs=new ArrayList<>();
+  Runnable refresh=AospVisualContent.install(AospVisualContentTest.class.getClassLoader(),()->episode[0],()->fade[0],()->wake[0],v->v.parent==parent,logs::add);
   check(logs.get(0).contains("READY"));check(XposedBridge.hooks.size()==4);draw=ViewGroup.class.getDeclaredMethod("drawChild",Canvas.class,View.class,long.class);
   small.parent=large.parent=parent;ClockEventController event=new ClockEventController();event.clock=new ClockController(){public ClockFaceController getSmallClock(){return ()->small;}public ClockFaceController getLargeClock(){return ()->large;}};
   Method doze=ClockEventController.class.getDeclaredMethod("access$handleDoze",ClockEventController.class,float.class);XC_MethodHook.MethodHookParam p=XposedBridge.before(doze,null,event,.5f);XposedBridge.finish(p,null,null);
@@ -193,6 +193,14 @@ public class AospVisualContentTest {
   // Wake/cancel during a release fade must restore the native clock immediately.
   fade[0]=false;refresh.run();c=begin(small);check(!c.clipped&&c.alpha==255);end(c,false);check(small.alpha==.7f);
   episode[0]="next";refresh.run();c=begin(small);check(c.clipped);end(c,false);episode[0]=null;refresh.run();c=begin(small);check(!c.clipped&&c.alpha==255);end(c,false);
+  int invalidations=small.invalidated;wake[0]=true;refresh.run();check(small.invalidated>invalidations);
+  c=begin(small);check(c.clipped);end(c,false);check(small.alpha==.7f);
+  c=begin(large);check(c.clipped);end(c,true);
+  c=begin(stack.mView);check(!c.clipped&&c.alpha==255);end(c,false);
+  c=begin(foreign);check(!c.clipped);end(c,false);
+  small.display.id=1;c=begin(small);check(!c.clipped);end(c,false);small.display.id=0;
+  invalidations=small.invalidated;wake[0]=false;refresh.run();check(small.invalidated>invalidations);
+  c=begin(small);check(!c.clipped&&c.alpha==255);end(c,false);check(small.alpha==.7f);
   System.out.println("AOSP_VISUAL_CONTENT_OK checks="+checks);
  }
 }"""

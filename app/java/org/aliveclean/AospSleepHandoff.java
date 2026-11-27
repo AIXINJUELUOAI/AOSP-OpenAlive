@@ -76,7 +76,7 @@ public final class AospSleepHandoff {
             for(Method method:new Method[]{h.layout,h.draw,h.sleep,h.wake,h.sleepAnimations,h.startAnimation,h.shouldPlay})AospAmbientAccess.deoptimize(method);
             hooks.add(AospAmbientAccess.hook(h.layout,new XC_MethodHook(){
                 protected void beforeHookedMethod(MethodHookParam p){try{h.captureWindow(p.thisObject);h.beforeLayout(p.thisObject);}catch(Exception e){h.cancel("layout-failed");}}
-                protected void afterHookedMethod(MethodHookParam p){h.afterLayout(p.thisObject);}
+                protected void afterHookedMethod(MethodHookParam p){h.afterLayout(p.thisObject);h.contentRefresh.run();}
             }));
             hooks.add(AospAmbientAccess.hook(h.draw,new XC_MethodHook(){
                 protected void beforeHookedMethod(MethodHookParam p){
@@ -120,7 +120,7 @@ public final class AospSleepHandoff {
                 }));
                 log.accept("OPENALIVE_HANDOFF_RIPPLE_READY");
             }catch(Throwable failure){log.accept("OPENALIVE_HANDOFF_RIPPLE_UNAVAILABLE "+failure);}
-            h.contentRefresh=AospVisualContent.install(loader,h::contentEpisode,h::contentFade,h::traceRoot,log);
+            h.contentRefresh=AospVisualContent.install(loader,h::contentEpisode,h::contentFade,h::wakeClockHidden,h::traceRoot,log);
         }catch(Throwable failure){if(host!=null){host.enabled=false;host.cancel("install-failed");}for(XC_MethodHook.Unhook hook:hooks)try{hook.unhook();}catch(Throwable ignored){}log.accept("OPENALIVE_HANDOFF_UNAVAILABLE "+failure);}
     }
 
@@ -138,7 +138,10 @@ public final class AospSleepHandoff {
         WeakReference<Object> window=new WeakReference<>(null);
         WeakReference<View> scrim=new WeakReference<>(null);
         boolean enabled,active,ready,visual,restoring,sleepSignalled,wakeSignalled,resent,waking,contentDone,contentLatched,inherited;
-        long contentUntil;
+        long contentUntil,wakeClockUntil;
+        AospSystemUi.MatchToken wakeClockIdentity;
+        WeakReference<View> wakeClockRoot=new WeakReference<>(null);
+        final Runnable wakeClockRelease=this::clearWakeClock;
         final Runnable contentRelease=()->this.contentRefresh.run();
         Runnable contentRefresh=()->{};
         IBinder response;
@@ -336,7 +339,7 @@ public final class AospSleepHandoff {
             catch(ReflectiveOperationException|RuntimeException unknown){/* native */}
             return null;
         }
-        /** Content released by the bounded sleep path fades in; wake or cancellation shows it at once. */
+        /** Sleep content fades back in; outgoing wake clocks use their own bounded draw guard. */
         boolean contentFade(){return active&&!waking;}
         boolean wakeOnKeyguard(Object owner)throws ReflectiveOperationException {
             Object guard=keyguard.get(owner),snapshot=state.get(owner);
@@ -348,7 +351,7 @@ public final class AospSleepHandoff {
             return going.getBoolean(guard)||fading.getBoolean(guard)||stateGoing.getBoolean(snapshot);
         }
         // Only AuthRippleView may retain decorative clipping through authenticated keyguard exit.
-        // Window/reveal/clock ownership still ends immediately; the existing wake deadline is unchanged.
+        // Window/reveal ownership still ends immediately; native clock layout is never changed.
         boolean rippleSafe()throws ReflectiveOperationException {return waking?safe(true,false,false,true):visualSafe();}
         boolean visualSafe()throws ReflectiveOperationException {return safe(waking,false);}
         boolean safe()throws ReflectiveOperationException {return !waking&&safe(false);}
@@ -375,8 +378,41 @@ public final class AospSleepHandoff {
             if(!awake&&(going.getBoolean(guard)||fading.getBoolean(guard)||stateGoing.getBoolean(snapshot)))return false;
             return !requireShowing||showing.getBoolean(guard)&&stateShowing.getBoolean(snapshot);
         }
+        void armWakeClock(){
+            clearWakeClock();
+            try{
+                Object owner=window.get();View value=view();Object token=owner==null?null:selection.token(repo(owner));
+                if(!enabled||value==null||!value.isAttachedToWindow()||value.getDisplay()==null
+                        ||value.getDisplay().getDisplayId()!=Display.DEFAULT_DISPLAY||!(token instanceof AospSystemUi.MatchToken))return;
+                AospSystemUi.MatchToken match=(AospSystemUi.MatchToken)token;
+                if(match.uid<0||match.uid/100000!=android.os.Process.myUid()/100000)return;
+                wakeClockIdentity=match;wakeClockRoot=new WeakReference<>(value.getRootView());
+                wakeClockUntil=SystemClock.uptimeMillis()+WAKE_MS;main.postDelayed(wakeClockRelease,WAKE_MS);
+            }catch(ReflectiveOperationException|RuntimeException unknown){wakeClockUntil=0;}
+        }
+        void clearWakeClock(){
+            main.removeCallbacks(wakeClockRelease);wakeClockUntil=0;wakeClockIdentity=null;wakeClockRoot.clear();contentRefresh.run();
+        }
+        boolean wakeClockHidden(){
+            if(Looper.myLooper()!=Looper.getMainLooper()||!enabled||wakeClockIdentity==null||SystemClock.uptimeMillis()>=wakeClockUntil)return false;
+            try{
+                Object owner=window.get();View value=view();Display d=value==null?null:value.getDisplay();
+                if(owner==null||value==null||!value.isAttachedToWindow()||value.getRootView()!=wakeClockRoot.get()
+                        ||d==null||d.getDisplayId()!=Display.DEFAULT_DISPLAY||d.getState()!=Display.STATE_ON)return false;
+                PowerManager power=value.getContext().getSystemService(PowerManager.class);
+                if(power==null||!power.isInteractive())return false;
+                Object token=selection.token(repo(owner));
+                if(!(token instanceof AospSystemUi.MatchToken)||!wakeClockIdentity.same((AospSystemUi.MatchToken)token))return false;
+                Object guard=keyguard.get(owner),snapshot=state.get(owner);
+                if(bouncer!=null&&bouncer.getBoolean(guard)||stateBouncer.getBoolean(snapshot))return false;
+                // Only the already captured clock views are withheld. Rotation ends window takeover,
+                // but must not expose an outgoing AOD clock over the resumed landscape application.
+                return leavingKeyguard(owner)||!showing.getBoolean(guard)||!stateShowing.getBoolean(snapshot);
+            }catch(ReflectiveOperationException|RuntimeException unknown){return false;}
+        }
         void wakingUp(){
             if(wakeSignalled)return;
+            armWakeClock();
             // Alive's AMBIENT frame is already on screen: keep the black reveal scrim withheld from the
             // first wake frame instead of letting the native circle reveal run until a new wake swap.
             boolean inherit=active&&!waking&&ready&&visual;
@@ -387,6 +423,7 @@ public final class AospSleepHandoff {
         }
         void begin(){
             if(!enabled||sleepSignalled)return;
+            clearWakeClock();
             wakeSignalled=false;
             if(active)cancel("new-sleep");
             sleepSignalled=true;begin(false);
@@ -482,6 +519,7 @@ public final class AospSleepHandoff {
             }catch(ReflectiveOperationException|RuntimeException unknown){cancel("ack-failed");}
         }
         void selectionChanged(){
+            contentRefresh.run();
             if(!active)return;
             try{
                 Object token=selection.token(repo(window.get()));
@@ -517,6 +555,8 @@ public final class AospSleepHandoff {
         }
         void cancel(String reason){
             if(Looper.myLooper()!=Looper.getMainLooper()){main.post(()->cancel(reason));return;}
+            if(!enabled||"AOD-setting".equals(reason)||"wallpaper-user".equals(reason)||"selection".equals(reason)
+                    ||"selection-failed".equals(reason)||"display-removed".equals(reason)||"detach".equals(reason))clearWakeClock();
             String ended=episode();traceId=null;
             boolean was=active;active=false;ready=false;visual=false;main.removeCallbacks(timeout);main.removeCallbacks(rotationRetry);rotationWaiting=false;rotationHandoff.clear();
             main.removeCallbacks(contentRelease);contentLatched=false;contentUntil=0;inherited=false;

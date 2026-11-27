@@ -20,15 +20,15 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
-/** Sleep-only drawing suppression, not a replacement clock animation. Native progress and alpha stay intact. */
+/** Bounded drawing suppression; native clock animation, layout, progress and alpha stay intact. */
 public final class AospVisualContent {
     private AospVisualContent() {}
     private static final long FADE_MS=300;
 
     /** Run the returned refresh after Host readiness/selection/cancellation changes, including when no frame is scheduled. */
     public static Runnable install(ClassLoader loader,Supplier<String> visual,
-            BooleanSupplier fade,Predicate<View> sameRoot,Consumer<String> log) {
-        Content content=new Content(visual,fade,sameRoot,log);
+            BooleanSupplier fade,BooleanSupplier wakeClock,Predicate<View> sameRoot,Consumer<String> log) {
+        Content content=new Content(visual,fade,wakeClock,sameRoot,log);
         try {
             Class<?> clock=type(loader,"com.android.keyguard.ClockEventController");
             Class<?> controller=type(loader,"com.android.systemui.plugins.keyguard.ui.clocks.ClockController");
@@ -62,7 +62,7 @@ public final class AospVisualContent {
                         View child=(View)p.args[1];ViewGroup parent=(ViewGroup)p.thisObject;
                         if(content.matches(child,parent)){
                             content.refresh();boolean eligible=content.eligible(child);
-                            if(content.clipping&&eligible){canvas=(Canvas)p.args[0];saved=canvas.save();canvas.clipRect(0,0,0,0);}
+                            if(eligible&&(content.clipping||content.clockHidden&&content.clock(child))){canvas=(Canvas)p.args[0];saved=canvas.save();canvas.clipRect(0,0,0,0);}
                             else if(eligible){int alpha=content.fadeAlpha(parent);if(alpha<255){canvas=(Canvas)p.args[0];saved=canvas.saveLayerAlpha(0,0,parent.getWidth(),parent.getHeight(),alpha);}}
                         }
                         if(saved>=0)p.setObjectExtra("openalive.content.canvas",saved);
@@ -73,7 +73,7 @@ public final class AospVisualContent {
                     if(saved!=null)try{((Canvas)p.args[0]).restoreToCount((Integer)saved);}catch(Throwable failure){content.fail(failure);}
                 }
             });
-            content.enabled=true;content.log("ALIVE_CONTENT_READY sleep-only exact children");
+            content.enabled=true;content.log("ALIVE_CONTENT_READY bounded clock and sleep exact children");
         }catch(Throwable failure){content.fail(failure);}
         return ()->{
             if(Looper.myLooper()!=Looper.getMainLooper()){content.main.post(content::safeRefresh);return;}
@@ -85,7 +85,7 @@ public final class AospVisualContent {
     private static final class Content {
         final Handler main=new Handler(Looper.getMainLooper());
         final Supplier<String> visual;
-        final BooleanSupplier fade;
+        final BooleanSupplier fade,wakeClock;
         final Predicate<View> sameRoot;
         final Consumer<String> logger;
         long fadeStart,fadeEnd;
@@ -94,9 +94,9 @@ public final class AospVisualContent {
         WeakReference<Object> clockOwner=new WeakReference<>(null);
         volatile boolean enabled;
         String current;
-        boolean clipping;
-        Content(Supplier<String> visual,BooleanSupplier fade,Predicate<View> sameRoot,Consumer<String> log){
-            this.visual=visual;this.fade=fade;this.sameRoot=sameRoot;this.logger=log;
+        boolean clipping,clockHidden;
+        Content(Supplier<String> visual,BooleanSupplier fade,BooleanSupplier wakeClock,Predicate<View> sameRoot,Consumer<String> log){
+            this.visual=visual;this.fade=fade;this.wakeClock=wakeClock;this.sameRoot=sameRoot;this.logger=log;
             for(int i=0;i<3;i++)targets.add(new WeakReference<>(null));
         }
         void add(Method method,XC_MethodHook hook)throws Throwable {
@@ -131,7 +131,15 @@ public final class AospVisualContent {
             for(WeakReference<View> target:targets)if(target.get()==child)return child.getParent()==parent&&baseParent(child);
             return false;
         }
+        boolean clock(View child){return targets.get(0).get()==child||targets.get(1).get()==child;}
         void refresh(){
+            boolean nextClock=enabled&&wakeClock.getAsBoolean();
+            if(clockHidden!=nextClock){
+                clockHidden=nextClock;
+                // Re-record the native clock/parent display lists, even when sleep clipping is unchanged.
+                for(int i=0;i<2;i++)invalidate(targets.get(i).get());
+                log("ALIVE_WAKE_CLOCK hidden="+clockHidden+" captured="+((targets.get(0).get()==null?0:1)|(targets.get(1).get()==null?0:2)));
+            }
             String ready=enabled?visual.get():null;
             boolean next=ready!=null;
             if(!next&&!fade.getAsBoolean()&&fadeEnd!=0){
@@ -139,7 +147,7 @@ public final class AospVisualContent {
             }
             if(next==clipping&&java.util.Objects.equals(current,ready))return;
             String previous=current;current=ready;
-            // Bounded sleep release fades back in; wake/cancel/failure returns native output at once.
+            // Sleep release fades back in; wake clock clipping is independent of this sleep fade.
             long now=SystemClock.uptimeMillis();
             if(clipping&&!next&&fade.getAsBoolean()){fadeStart=now;fadeEnd=now+FADE_MS;}else{fadeStart=fadeEnd=0;}
             clipping=next;
@@ -154,7 +162,7 @@ public final class AospVisualContent {
             return Math.max(0,Math.min(255,(int)(255*(now-fadeStart)/FADE_MS)));
         }
         void fail(Throwable failure){
-            enabled=false;clipping=false;fadeStart=fadeEnd=0;
+            enabled=false;clipping=clockHidden=false;fadeStart=fadeEnd=0;
             for(XC_MethodHook.Unhook hook:hooks)try{hook.unhook();}catch(Throwable ignored){}
             hooks.clear();for(WeakReference<View> target:targets)invalidate(target.get());
             log("ALIVE_CONTENT_UNAVAILABLE "+failure.getClass().getSimpleName());

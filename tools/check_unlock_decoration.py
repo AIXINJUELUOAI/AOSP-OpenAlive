@@ -8,11 +8,12 @@ SDK=Path(os.environ['ANDROID_HOME']);android=SDK/'platforms/android-35/android.j
 release=ROOT/'build/release';xposed=release/'xposed-api-82.jar'
 production=OUT/'production';production.mkdir(exist_ok=True)
 cp=os.pathsep.join(map(str,[android,xposed,release/'classes']))
-subprocess.run([str(JAVA/('javac'+EXE)),'-encoding','UTF-8','-source','8','-target','8','-cp',cp,'-d',str(production),str(ROOT/'app/java/org/aliveclean/AospSleepHandoff.java')],check=True)
+subprocess.run([str(JAVA/('javac'+EXE)),'-encoding','UTF-8','-source','8','-target','8','-cp',cp,'-d',str(production),str(ROOT/'app/java/org/aliveclean/AospSleepHandoff.java'),str(ROOT/'app/java/org/aliveclean/AospVisualContent.java')],check=True)
 FILES={
 'android/os/Looper.java':'package android.os;public class Looper {static final Looper MAIN=new Looper();public static Looper myLooper(){return MAIN;}public static Looper getMainLooper(){return MAIN;}}',
 'android/os/SystemClock.java':'package android.os;public class SystemClock {public static long now=1000;public static long uptimeMillis(){return now;}}',
-'android/os/Handler.java':'package android.os;public class Handler {public int posts;public boolean post(Runnable r){posts++;return true;}}',
+'android/os/Handler.java':'package android.os;public class Handler {public int posts;public long delay;public boolean post(Runnable r){posts++;return true;}public boolean postDelayed(Runnable r,long d){delay=d;return true;}public void removeCallbacks(Runnable r){}}',
+'android/os/Process.java':'package android.os;public class Process {public static int myUid(){return 1000;}}',
 'android/os/PowerManager.java':'package android.os;public class PowerManager {public boolean interactive=true;public boolean isInteractive(){return interactive;}}',
 'android/content/Context.java':'package android.content;public class Context {public android.os.PowerManager power=new android.os.PowerManager();public <T>T getSystemService(Class<T> c){return c.cast(power);}}',
 'android/view/Display.java':'package android.view;public class Display {public static final int DEFAULT_DISPLAY=0,STATE_ON=2,STATE_DOZE=3;public int id,rotation,state=STATE_ON;public int getDisplayId(){return id;}public int getRotation(){return rotation;}public int getState(){return state;}}',
@@ -61,6 +62,31 @@ public class UnlockDecorationTest {
   selection.current=new AospSystemUi.MatchToken(new Object(),null,new Object(),10123,7,-1);check(!call("rippleSafe"));selection.current=token;
   SystemClock.now=3499;check(call("rippleSafe"));SystemClock.now=3500;check(!call("rippleSafe"));SystemClock.now=1000;
   set("active",false);check(!call("rippleSafe"));set("active",true);set("enabled",false);check(!call("rippleSafe"));
+  set("enabled",true);set("active",false);set("wakeClockRoot",new WeakReference<View>(null));
+  int[] repaints={0};set("wakeClockRelease",(Runnable)()->{});set("contentRefresh",(Runnable)()->repaints[0]++);
+  Method arm=host.getDeclaredMethod("armWakeClock");arm.setAccessible(true);arm.invoke(h);
+  check(main.delay==2500);check(field(host,"wakeClockUntil").getLong(h)==3500);check(call("wakeClockHidden"));
+  // Ending visual takeover and rotating back into an app must not re-expose the outgoing clock.
+  owner.view.display.rotation=1;owner.view.width=2400;owner.view.height=1080;
+  check(!call("visualSafe"));check(call("wakeClockHidden"));
+  owner.guard.showing=owner.state.showing=true;owner.guard.going=owner.guard.fading=owner.state.going=false;
+  check(!call("wakeClockHidden")); // A fully shown lockscreen keeps its system clock.
+  owner.guard.going=true;check(call("wakeClockHidden"));
+  owner.guard.bouncer=true;check(!call("wakeClockHidden"));owner.guard.bouncer=false;
+  owner.state.bouncer=true;check(!call("wakeClockHidden"));owner.state.bouncer=false;
+  selection.current=new AospSystemUi.MatchToken(new Object(),null,new Object(),10123,7,-1);check(!call("wakeClockHidden"));selection.current=token;
+  owner.view.root=new View();check(!call("wakeClockHidden"));owner.view.root=owner.view;
+  owner.view.attached=false;check(!call("wakeClockHidden"));owner.view.attached=true;
+  owner.view.display.id=1;check(!call("wakeClockHidden"));owner.view.display.id=0;
+  owner.view.context.power.interactive=false;check(!call("wakeClockHidden"));owner.view.context.power.interactive=true;
+  owner.view.display.state=3;check(!call("wakeClockHidden"));owner.view.display.state=Display.STATE_ON;
+  SystemClock.now=3499;check(call("wakeClockHidden"));SystemClock.now=3500;check(!call("wakeClockHidden"));SystemClock.now=1000;
+  set("enabled",false);check(!call("wakeClockHidden"));set("enabled",true);
+  selection.current=new AospSystemUi.MatchToken(new Object(),null,new Object(),110123,7,-1);arm.invoke(h);check(!call("wakeClockHidden"));
+  check(field(host,"wakeClockUntil").getLong(h)==0);
+  selection.current=token;arm.invoke(h);check(call("wakeClockHidden"));int before=repaints[0];
+  Method release=host.getDeclaredMethod("clearWakeClock");release.setAccessible(true);release.invoke(h);
+  check(!call("wakeClockHidden"));check(field(host,"wakeClockUntil").getLong(h)==0);check(repaints[0]>before);
   System.out.println("DIRECT_UNLOCK_DECORATION_OK checks="+checks);
  }
 }'''}
