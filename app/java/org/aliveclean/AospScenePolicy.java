@@ -8,8 +8,12 @@ final class AospScenePolicy {
     }
     static boolean drawable(boolean preview,int alwaysOn,boolean visible,boolean interactive,
                             boolean ambient,boolean on,boolean dozing){
+        return drawable(preview,alwaysOn,visible,interactive,ambient,on,dozing,false);
+    }
+    static boolean drawable(boolean preview,int alwaysOn,boolean visible,boolean interactive,
+                            boolean ambient,boolean on,boolean dozing,boolean preparedSleep){
         if(!visible)return false;
-        if(on)return preview||interactive;
+        if(on)return preview||interactive||!preview&&alwaysOn==1&&preparedSleep;
         return !preview&&alwaysOn==1&&ambient&&dozing;
     }
     static boolean animate(int alwaysOn,int previous,int next){

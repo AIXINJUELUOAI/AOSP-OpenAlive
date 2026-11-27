@@ -46,6 +46,19 @@ final class RenderLoop {
     private boolean visible=true;
     private boolean backdropCovered,displaySuspended;
     private boolean stateReported;
+    private AospSleepHandoff.Request handoff;
+    private final AospFrameHandoff frameHandoff=new AospFrameHandoff();
+    void handoff(AospSleepHandoff.Request request,int target,Runnable ready,Runnable finished){handler.post(()->{
+        if(frameHandoff.current(request))return;
+        handoff=request;frameHandoff.arm(request,request.expires,target,ready,finished);
+        applyMode(target,true,Float.NaN,Float.NaN);schedule();
+    });}
+    void clearHandoff(){handler.post(()->{handoff=null;frameHandoff.clear();});}
+    private void swapped(){
+        boolean moving=vivo!=null?vivo.transitionActive():cosmic!=null?cosmic.motion().active():
+            motion!=null&&(motion.transitionActive()||textureMotion.active()||frameMotion!=null&&frameMotion.active());
+        frameHandoff.swapped(mode,SystemClock.uptimeMillis(),moving);
+    }
     private long clockToken,seenClockToken;
     private long modeChangedAt=SystemClock.uptimeMillis();
     private final Runnable clockFallback=()->reportClock(false);
@@ -123,7 +136,8 @@ final class RenderLoop {
         if(motion!=null)motion.finish();
     }
     void mode(int next,boolean animate){mode(next,animate,Float.NaN,Float.NaN);}
-    void mode(int next,boolean animate,float nightLevel,float aodMask){handler.post(()->{
+    void mode(int next,boolean animate,float nightLevel,float aodMask){handler.post(()->applyMode(next,animate,nightLevel,aodMask));}
+    private void applyMode(int next,boolean animate,float nightLevel,float aodMask){
         boolean lightSnapshot=(nightLevel==1f||nightLevel==.76f)&&aodMask>=0&&aodMask<1;
         if(lightSnapshot){vivoDarkWallpaper=nightLevel<1;vivoAodMask=aodMask;}
         if(mode!=next){
@@ -136,7 +150,7 @@ final class RenderLoop {
         // Apply the wake target and scene together, before any frame can be submitted.
         if(vivo!=null&&(mode!=next||lightSnapshot)){vivo.transition(next,animate,vivoDarkWallpaper?.76f:1f,vivoAodMask);vivo.visible(renderingVisible());}
         mode=next;updateCosmicLifecycle();if(textureMotion!=null){textureMotion.change(next,animate);textureMotion.pause(next==0&&!renderingVisible());}if(motion!=null){if(frameMotion!=null){frameMotion.change(next,motion);if(!animate)frameMotion.finish();if(!renderingVisible())frameMotion.pause(true);}motion.change(next);if(!animate)motion.finish();if(!renderingVisible())motion.pause(true);}schedule();
-    });}
+    }
     private boolean renderingVisible(){return visible&&!backdropCovered&&!displaySuspended;}
     void displaySuspended(boolean value){handler.post(()->{
         if(displaySuspended==value)return;
@@ -296,7 +310,7 @@ final class RenderLoop {
     }
     private void render(long time){
         if(!renderingVisible()||(scene==0&&cosmic==null&&vivo==null))return;
-        if(vivo!=null){try{vivo.draw();if(!EGL14.eglSwapBuffers(display,window))throw new IllegalStateException("Vivo EGL swap failed");if(clockToken!=0)reportClock(false);if(vivo.transitionActive())schedule();}catch(Exception e){Log.e("AliveClean","Vivo frame failed",e);release();}return;}
+        if(vivo!=null){try{vivo.draw();if(!EGL14.eglSwapBuffers(display,window))throw new IllegalStateException("Vivo EGL swap failed");swapped();if(clockToken!=0)reportClock(false);if(vivo.transitionActive())schedule();}catch(Exception e){Log.e("AliveClean","Vivo frame failed",e);release();}return;}
         if(cosmic!=null){
             try{
                 boolean continuous=preview||(mode==0?cosmicContinuousAod:cosmicContinuousHome);
@@ -306,7 +320,7 @@ final class RenderLoop {
                 boolean moving=cosmic.motion().active()||(!ownsTiming&&(continuous||time<cosmicUntil));
                 if(pacer.due(time)||!moving){
                     cosmic.render();
-                    if(!EGL14.eglSwapBuffers(display,window))throw new IllegalStateException("Cosmic EGL swap failed");
+                    if(!EGL14.eglSwapBuffers(display,window))throw new IllegalStateException("Cosmic EGL swap failed");swapped();
                 }
                 if(moving)schedule();
             }catch(Exception e){Log.e("AliveClean","Cosmic frame failed",e);release();}
@@ -330,7 +344,7 @@ final class RenderLoop {
                 if(!NativeScene.effects(scene,frameMotion==null?textureMotion.packet():frameSample.textures))throw new IllegalStateException("Invalid texture effect packet");
                 if(!NativeScene.render(scene,photo,decorator,aspect,frameMotion==null?motion.packet():frameSample.base))throw new IllegalStateException("Invalid native frame packet");
                 if(!EGL14.eglSwapBuffers(display,window))throw new IllegalStateException("EGL swap error "+EGL14.eglGetError());
-                if(clockToken!=0&&mode==1){if(frameMotion==null)reportClock(false);else if(frameSample.expanded)reportClock(true);}
+                swapped();if(clockToken!=0&&mode==1){if(frameMotion==null)reportClock(false);else if(frameSample.expanded)reportClock(true);}
                 if(frameMotion!=null){
                     if(Diagnostics.TRACE){long wait=SystemClock.uptimeMillis()-frameSample.capturedAt;if(wait>80)Log.i("AliveClean","Frame sample mask="+frameSample.mask+" waitMs="+wait);}
                     frameSample.clear();
@@ -340,5 +354,5 @@ final class RenderLoop {
         }catch(Exception e){Log.e("AliveClean","Frame failed",e);release();}
     }
     private void closeFrame(){if(textureMotion!=null){textureMotion.close();textureMotion=null;}if(scene!=0)reportClock(false);frameSample.clear();if(frameMotion!=null){frameMotion.close();frameMotion=null;}if(masks!=null){masks.close();masks=null;}}
-    private void release(){stopFrames();handler.removeCallbacks(clockFallback);if(vivo!=null){vivo.close();vivo=null;}closeCosmic();handler.removeCallbacks(reloadTask);closeFrame();if(motion!=null){motion.close();motion=null;}if(display!=EGL14.EGL_NO_DISPLAY){if(scene!=0){NativeScene.destroy(scene);scene=0;}clearAuxiliary();GLES30.glDeleteTextures(2,new int[]{photo,decorator},0);photo=decorator=0;EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT);if(window!=EGL14.EGL_NO_SURFACE)EGL14.eglDestroySurface(display,window);if(egl!=EGL14.EGL_NO_CONTEXT)EGL14.eglDestroyContext(display,egl);EGL14.eglTerminate(display);EGL14.eglReleaseThread();}display=EGL14.EGL_NO_DISPLAY;egl=EGL14.EGL_NO_CONTEXT;window=EGL14.EGL_NO_SURFACE;}
+    private void release(){if(handoff!=null)handoff.cancel();handoff=null;frameHandoff.clear();stopFrames();handler.removeCallbacks(clockFallback);if(vivo!=null){vivo.close();vivo=null;}closeCosmic();handler.removeCallbacks(reloadTask);closeFrame();if(motion!=null){motion.close();motion=null;}if(display!=EGL14.EGL_NO_DISPLAY){if(scene!=0){NativeScene.destroy(scene);scene=0;}clearAuxiliary();GLES30.glDeleteTextures(2,new int[]{photo,decorator},0);photo=decorator=0;EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT);if(window!=EGL14.EGL_NO_SURFACE)EGL14.eglDestroySurface(display,window);if(egl!=EGL14.EGL_NO_CONTEXT)EGL14.eglDestroyContext(display,egl);EGL14.eglTerminate(display);EGL14.eglReleaseThread();}display=EGL14.EGL_NO_DISPLAY;egl=EGL14.EGL_NO_CONTEXT;window=EGL14.EGL_NO_SURFACE;}
 }

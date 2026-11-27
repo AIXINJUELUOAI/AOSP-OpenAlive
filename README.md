@@ -1,6 +1,6 @@
 # OpenAlive
 
-当前 `codex/aosp-adaptation` 分支增加 Android 17 类原生系统的基础接入，测试版本为 `0.4.44-aosp-test1`。接入原生壁纸应用、选中组件的 ambient 能力和系统 AOD／锁屏／桌面状态。亮灭屏视觉交接、自定义系统时钟及首次解锁前的数据恢复仍待迁移；构建与主机检查结果需结合实机验证。
+当前 `codex/aosp-adaptation` 分支增加 Android 17 类原生系统接入，测试版本为 `0.4.44-aosp-test2`。接入原生壁纸应用、选中组件的 ambient 能力和系统 AOD／锁屏／桌面状态；CleanWallpaper 场景新增亮灭屏首帧交接、定向 doze 模糊处理和参考 AOD 时钟。仅在本用户、主显示、选中 OpenAlive 且系统 AOD 开启时参与，失败和状态变化时恢复原生。小米独立引擎的动画交接、ColorOS 锁屏编辑器的扩展时钟字体、首次解锁前的数据恢复尚未接入 AOSP；锁屏／桌面时钟仍由系统负责。构建与主机检查不代替设备视觉验收。
 
 把 Flyme Alive 的连贯动画带到 ColorOS，让息屏、锁屏和桌面接起来。
 

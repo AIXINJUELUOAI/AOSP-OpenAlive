@@ -13,6 +13,33 @@ public final class CleanWallpaper extends WallpaperService {
         boolean ambient;
         boolean aosp;
         int alwaysOn=-1,lastScene=1;
+        BroadcastReceiver handoffReceiver;
+        AospSleepHandoff.Request handoff;
+        final Runnable handoffExpired=()->{clearHandoff();update();refreshVisibility();};
+        private void clearHandoff(){AospSleepHandoff.Request old=handoff;handoff=null;platformHandler.removeCallbacks(handoffExpired);if(renderer!=null)renderer.clearHandoff();if(old!=null)old.cancel();}
+        private void acceptHandoff(String action,Bundle extras){
+            if(AospSleepHandoff.ACTION_CANCEL.equals(action)){
+                if(handoff!=null&&extras!=null&&handoff.token.equals(extras.getString("token")))clearHandoff();
+                update();refreshVisibility();return;
+            }
+            AospSleepHandoff.Request next=AospSleepHandoff.parse(action,extras,engineDisplayId());
+            if(next==null||isPreview()||alwaysOn!=1||!getSurfaceHolder().getSurface().isValid())return;
+            if(handoff!=null&&handoff.token.equals(next.token))return;
+            clearHandoff();handoff=next;platformHandler.postDelayed(handoffExpired,Math.max(1,next.expires-android.os.SystemClock.uptimeMillis()));
+            update();refreshVisibility();recheck();
+        }
+        private boolean handoffReady(AospSleepHandoff.Request value){
+            if(handoff!=value||value.expired()||alwaysOn!=1||!wallpaperVisible||engineDisplayId()!=0||!getSurfaceHolder().getSurface().isValid())return false;
+            android.view.Display d=engineDisplay();boolean interactive=getSystemService(android.os.PowerManager.class).isInteractive();
+            return d!=null&&(value.waking?interactive&&d.getState()==android.view.Display.STATE_ON:
+                !interactive&&(d.getState()==android.view.Display.STATE_ON||d.getState()==android.view.Display.STATE_DOZE));
+        }
+        private void prepareHandoff(){
+            final AospSleepHandoff.Request value=handoff;if(value==null||!handoffReady(value))return;
+            int target=value.waking?(getSystemService(KeyguardManager.class).isKeyguardLocked()?1:2):0;
+            renderer.handoff(value,target,()->platformHandler.post(()->{if(handoffReady(value))value.ready();}),
+                ()->platformHandler.post(()->{if(handoffReady(value))value.finished();}));
+        }
         final android.os.Handler platformHandler=new android.os.Handler(android.os.Looper.getMainLooper());
         final Runnable reconcile=()->{update();refreshVisibility();};
         private void recheck(){
@@ -52,6 +79,7 @@ public final class CleanWallpaper extends WallpaperService {
         @Override public void onCreate(SurfaceHolder holder){
             super.onCreate(holder);aosp=!RootBridge.colorOs(CleanWallpaper.this);renderer=new RenderLoop(CleanWallpaper.this,isPreview()?SceneOptions.DRAFT:SceneOptions.APPLIED);
             readWallpaperDim();
+            if(aosp&&!isPreview()&&android.os.Build.VERSION.SDK_INT>=34)try{handoffReceiver=AospHandoffTransport.install(CleanWallpaper.this,e->acceptHandoff(e.action,e.extras));}catch(RuntimeException e){android.util.Log.w("AliveClean","AOSP handoff receiver unavailable",e);}
             try{getContentResolver().registerContentObserver(android.provider.Settings.Secure.getUriFor("oplus_customize_settings_dark_wallpaper"),false,dimSetting);dimObserverRegistered=true;
                 if(aosp)getContentResolver().registerContentObserver(android.provider.Settings.Secure.getUriFor("doze_always_on"),false,dimSetting);}
             catch(RuntimeException error){android.util.Log.w("AliveClean","Wallpaper dim observer unavailable",error);}
@@ -114,6 +142,8 @@ public final class CleanWallpaper extends WallpaperService {
             catch(RuntimeException unknown){alwaysOn=-1;}
             boolean interactive=getSystemService(android.os.PowerManager.class).isInteractive();
             int next=AospScenePolicy.target(isPreview(),alwaysOn,interactive,ambient,keyguard.isKeyguardLocked());
+            if(handoff!=null&&(handoff.expired()||alwaysOn!=1||engineDisplayId()!=0||handoff.waking&&!interactive))clearHandoff();
+            if(handoff!=null&&!handoff.waking&&!interactive)next=0;
             renderer.mode(next,AospScenePolicy.animate(alwaysOn,lastScene,next));lastScene=next;
         }
         private void readWallpaperDim(){
@@ -132,13 +162,16 @@ public final class CleanWallpaper extends WallpaperService {
                 boolean interactive=getSystemService(android.os.PowerManager.class).isInteractive();
                 next=AospScenePolicy.drawable(isPreview(),alwaysOn,wallpaperVisible,interactive,ambient,
                     state==android.view.Display.STATE_ON,
-                    state==android.view.Display.STATE_DOZE||state==android.view.Display.STATE_DOZE_SUSPEND);
+                    state==android.view.Display.STATE_DOZE||state==android.view.Display.STATE_DOZE_SUSPEND,
+                    handoff!=null&&!handoff.waking&&handoffReady(handoff));
+
                 renderer.displaySuspended(state==android.view.Display.STATE_DOZE_SUSPEND);
             }
             boolean displayChanged=state!=lastDisplayState;
             lastDisplayState=state;
             if(next!=renderVisible){renderVisible=next;renderer.visible(next);}
             else if(next&&displayChanged)renderer.resumeDisplay();
+            if(aosp&&next)prepareHandoff();
         }
         @Override public void onVisibilityChanged(boolean visible){{if(Diagnostics.TRACE)android.util.Log.i("AliveClean","Wallpaper visible="+visible);}wallpaperVisible=visible;if(visible)update();refreshVisibility();if(aosp&&visible)recheck();}
         // Framework @SystemApi callback: absent from the public SDK's stubs.
@@ -157,7 +190,7 @@ public final class CleanWallpaper extends WallpaperService {
             android.graphics.Rect frame=getSurfaceHolder().getSurfaceFrame();
             if(renderer!=null&&frame.width()>0&&frame.height()>0)renderer.touch(event.getActionMasked(),event.getX()/frame.width(),event.getY()/frame.height());
         }
-        @Override public void onSurfaceDestroyed(SurfaceHolder h){renderer.detach();super.onSurfaceDestroyed(h);}
-        @Override public void onDestroy(){platformHandler.removeCallbacksAndMessages(null);SceneChannel.remove(this);displayManager.unregisterDisplayListener(displays);unregisterReceiver(state);unregisterReceiver(scenes);if(regionObserverRegistered)getContentResolver().unregisterContentObserver(area);if(dimObserverRegistered)getContentResolver().unregisterContentObserver(dimSetting);renderer.close();super.onDestroy();}
+        @Override public void onSurfaceDestroyed(SurfaceHolder h){clearHandoff();renderer.detach();super.onSurfaceDestroyed(h);}
+        @Override public void onDestroy(){clearHandoff();if(handoffReceiver!=null)unregisterReceiver(handoffReceiver);platformHandler.removeCallbacksAndMessages(null);SceneChannel.remove(this);displayManager.unregisterDisplayListener(displays);unregisterReceiver(state);unregisterReceiver(scenes);if(regionObserverRegistered)getContentResolver().unregisterContentObserver(area);if(dimObserverRegistered)getContentResolver().unregisterContentObserver(dimSetting);renderer.close();super.onDestroy();}
     }
 }

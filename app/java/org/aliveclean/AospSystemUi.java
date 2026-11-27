@@ -17,14 +17,30 @@ final class AospSystemUi {
             AospAmbientAccess.hook(access.constructor,new XC_MethodHook(){
                 @Override protected void afterHookedMethod(MethodHookParam call){
                     if(call.hasThrowable())return;
-                    try{access.project(call.thisObject,call.args[3]);}
+                    try{access.project(call.thisObject,call.args[3],(Context)call.args[5]);}
                     catch(Throwable failure){XposedBridge.log("OpenAlive AOSP projection: "+failure.getClass().getSimpleName());}
                 }
             });
+            AospDozeBlur.install(loader,access,XposedBridge::log);
+            AospSleepHandoff.install(loader,access,XposedBridge::log);
+            AospClock.install(loader,access,XposedBridge::log);
             XposedBridge.log("OpenAlive AOSP ambient repository installed");
         }catch(Throwable failure){XposedBridge.log("OpenAlive AOSP ambient repository unavailable: "+failure.getClass().getSimpleName());}
     }
-    private static final class Access {
+    static final class MatchToken {
+        final Object user,lock,home;final int uid,wallpaperId,lockId;
+        MatchToken(Object u,Object l,Object h,int id,int w,int k){user=u;lock=l;home=h;uid=id;wallpaperId=w;lockId=k;}
+        boolean same(MatchToken t){return t!=null&&user==t.user&&lock==t.lock&&home==t.home&&uid==t.uid&&wallpaperId==t.wallpaperId&&lockId==t.lockId;}
+    }
+    static final class Access implements AospSleepHandoff.Selection {
+        volatile Runnable changed=()->{};
+        final java.util.Map<Object,Gate> gates=new java.util.WeakHashMap<>();
+        static final class Gate {final Object selected,lock,home;volatile MatchToken match;Gate(Object s,Object l,Object h){selected=s;lock=l;home=h;}}
+        public synchronized void changes(Runnable listener){Runnable previous=changed;changed=()->{previous.run();listener.run();};}
+        boolean selectedForCurrentUser(){java.util.List<Object> repositories;synchronized(gates){repositories=new java.util.ArrayList<>(gates.keySet());}for(Object r:repositories){MatchToken t=(MatchToken)token(r);if(t!=null&&t.uid/100000==android.os.Process.myUid()/100000)return true;}return false;}
+        public int uid(Object repository){MatchToken token=(MatchToken)token(repository);return token==null?-1:token.uid;}
+        public Object token(Object repository){try{Gate g;synchronized(gates){g=gates.get(repository);}if(g==null)return null;MatchToken m=g.match;return m!=null&&current.invoke(g.selected)==m.user&&status.get(m.user)==complete&&(!lockIsState||current.invoke(g.lock)==m.lock)&&current.invoke(g.home)==m.home?m:null;}catch(Exception e){return null;}}
+
         final Constructor<?> constructor;
         final Class<?> flow,function;
         final Field ambient,lockInfo,homeInfo,settings,manager,background,selected,userInfo,userId,status;
@@ -108,13 +124,14 @@ final class AospSystemUi {
                     ||supports.getReturnType()!=boolean.class||!flow.isAssignableFrom(combine.getReturnType())||flowOn.getReturnType()!=flow
                     ||!function.isInterface())throw new NoSuchMethodException("ambient projection ABI");
         }
-        void project(Object repository,Object userRepository)throws ReflectiveOperationException {
+        void project(Object repository,Object userRepository,Context context)throws ReflectiveOperationException {
             final Object original=ambient.get(repository),selection=selected.get(userRepository);
             final Object secure=settings.get(repository),wallpaper=manager.get(repository);
             final Object lock=lockInfo.get(repository),home=homeInfo.get(repository);
+            final Gate gate=new Gate(selection,lock,home);synchronized(gates){gates.put(repository,gate);}
             Object transform=Proxy.newProxyInstance(function.getClassLoader(),new Class<?>[]{function},(proxy,method,args)->{
                 if(method.getName().equals("invoke")&&args!=null&&args.length==5){
-                    Object nativeValue=args[0];
+                    Object nativeValue=args[0];gate.match=null;
                     try{
                         Object model=args[3];
                         if(model==null||current.invoke(selection)!=model||status.get(model)!=complete)return nativeValue;
@@ -133,8 +150,9 @@ final class AospSystemUi {
                             &&setting(secure,user,"doze_always_on")==1
                             &&current.invoke(selection)==model&&status.get(model)==complete
                             &&(!lockIsState||current.invoke(lock)==args[1])&&current.invoke(home)==args[2];
+                        if(own&&"org.aliveclean.CleanWallpaper".equals(actual.getServiceName())){android.content.pm.ApplicationInfo app=(android.content.pm.ApplicationInfo)android.content.pm.PackageManager.class.getMethod("getApplicationInfoAsUser",String.class,int.class,int.class).invoke(context.getPackageManager(),"org.aliveclean",0,user);gate.match=new MatchToken(model,args[1],args[2],app.uid,actualId,lockId);}
                         return own?Boolean.TRUE:nativeValue;
-                    }catch(Exception unknown){return nativeValue;}
+                    }catch(Exception unknown){return nativeValue;}finally{changed.run();}
                 }
                 if(method.getName().equals("equals"))return proxy==args[0];
                 if(method.getName().equals("hashCode"))return System.identityHashCode(proxy);
@@ -146,6 +164,10 @@ final class AospSystemUi {
             if(!flow.isInstance(projection))throw new IllegalStateException("host Flow required");
             ambient.set(repository,projection);
         }
+    }
+    static Field repositoryField(ClassLoader loader,Class<?> owner,String name)throws ReflectiveOperationException {
+        Class<?> impl=type(loader,"com.android.systemui.wallpapers.data.repository.WallpaperRepositoryImpl");Field f=owner.getDeclaredField(name);
+        if(f.getType()!=impl){Class<?> contract=type(loader,"com.android.systemui.wallpapers.data.repository.WallpaperRepository");if(f.getType()!=contract||!contract.isAssignableFrom(impl))throw new NoSuchFieldException(name);}f.setAccessible(true);return f;
     }
     static Class<?> type(ClassLoader loader,String name)throws ClassNotFoundException{return Class.forName(name,false,loader);}
     static Field field(Class<?> owner,String name,Class<?> expected)throws ReflectiveOperationException {
