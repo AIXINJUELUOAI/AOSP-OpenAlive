@@ -77,6 +77,7 @@ public final class CleanWallpaper extends WallpaperService {
             for(int delay:new int[]{100,300,600,1000})platformHandler.postDelayed(reconcile,delay);
         }
         final SceneState scenesState=new SceneState();
+        final AospScenePolicy.Events nativeEvents=new AospScenePolicy.Events();
         boolean regionObserverRegistered,receivedLayout;
         boolean wallpaperVisible,renderVisible;
         int lastDisplayState=android.view.Display.STATE_UNKNOWN;
@@ -93,7 +94,9 @@ public final class CleanWallpaper extends WallpaperService {
         final android.database.ContentObserver area=new android.database.ContentObserver(new android.os.Handler(android.os.Looper.getMainLooper())){
             @Override public void onChange(boolean selfChange){readOfficialRegion();}
         };
-        final BroadcastReceiver state=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent intent){if(Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction()))readWallpaperDim();if(Intent.ACTION_USER_UNLOCKED.equals(intent.getAction()))renderer.reload();update();refreshVisibility();if(aosp)recheck();}};
+        final BroadcastReceiver state=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent intent){
+            if(aosp){if(Intent.ACTION_SCREEN_OFF.equals(intent.getAction()))nativeEvents.sleep();else if(Intent.ACTION_SCREEN_ON.equals(intent.getAction()))nativeEvents.wake();else if(Intent.ACTION_USER_PRESENT.equals(intent.getAction()))nativeEvents.unlock();}
+            if(Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction()))readWallpaperDim();if(Intent.ACTION_USER_UNLOCKED.equals(intent.getAction()))renderer.reload();update();refreshVisibility();if(aosp)recheck();}};
         final BroadcastReceiver scenes=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent intent){
             if(isPreview())return;
             if(ColorOsBridge.ACTION_LAYOUT.equals(intent.getAction())){
@@ -176,7 +179,7 @@ public final class CleanWallpaper extends WallpaperService {
             try{alwaysOn=android.provider.Settings.Secure.getInt(getContentResolver(),"doze_always_on",-1);}
             catch(RuntimeException unknown){alwaysOn=-1;}
             boolean interactive=getSystemService(android.os.PowerManager.class).isInteractive();
-            int next=AospScenePolicy.target(isPreview(),alwaysOn,interactive,ambient,keyguard.isKeyguardLocked());
+            int next=nativeEvents.target(isPreview(),alwaysOn,interactive,ambient,keyguard.isKeyguardLocked());
             if(handoff!=null&&(handoff.expired()||alwaysOn!=1||engineDisplayId()!=0||handoff.waking&&!interactive))clearHandoff();
             if(handoff!=null&&!handoff.waking&&!interactive)next=0;
             renderer.mode(next,AospScenePolicy.animate(alwaysOn,lastScene,next));lastScene=next;
@@ -225,7 +228,7 @@ public final class CleanWallpaper extends WallpaperService {
         public void onAmbientModeChanged(boolean inAmbientMode,long duration){ambient=inAmbientMode;{if(Diagnostics.TRACE)android.util.Log.i("AliveClean","Ambient="+ambient);}update();refreshVisibility();}
         @Override public Bundle onCommand(String action,int x,int y,int z,Bundle extras,boolean resultRequested){
             {if(Diagnostics.TRACE)android.util.Log.i("AliveClean","Wallpaper command="+action+" authority="+scenesState.authoritative());}
-            if(aosp){update();refreshVisibility();return super.onCommand(action,x,y,z,extras,resultRequested);}
+            if(aosp){nativeEvents.command(action);update();refreshVisibility();recheck();return super.onCommand(action,x,y,z,extras,resultRequested);}
             if(scenesState.authoritative())return super.onCommand(action,x,y,z,extras,resultRequested);
             boolean animate=extras==null||!extras.getBoolean("action_alive_animator_end",false);
             if("action_alive_aod".equals(action)){ambient=true;renderer.mode(0,animate);}

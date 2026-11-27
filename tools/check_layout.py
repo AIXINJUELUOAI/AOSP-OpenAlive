@@ -7,5 +7,5 @@ exe='.exe' if os.name=='nt' else ''
 out=root/'build/layout-check';out.mkdir(parents=True,exist_ok=True)
 sources=[root/'app/java/org/aliveclean'/f'{name}.java' for name in ['AospRotationHandoff','AmbientAnchor','PortraitGeometry','AodRegion','SceneState','AodMotionWindow','AodTransitionWindow','ContinuousAodPolicy','WallpaperTransitionTime','ImmersiveBackdropPolicy','AospScenePolicy','WallpaperMotion','AospFrameHandoff']]+list((root/'tests/host').rglob('*.java'))
 subprocess.run([str(jdk/('javac'+exe)),'-encoding','UTF-8','-d',str(out),*map(str,sources)],check=True)
-for name in ['AospRotationHandoffTest','AmbientAnchorTest','AodRegionTest','SceneStateTest','AodMotionWindowTest','AodTransitionWindowTest','ContinuousAodPolicyTest','WallpaperTransitionTimeTest','ImmersiveBackdropPolicyTest','AospScenePolicyTest','AospFrameHandoffTest']:
+for name in ['AospSceneEventsTest','AospRotationHandoffTest','AmbientAnchorTest','AodRegionTest','SceneStateTest','AodMotionWindowTest','AodTransitionWindowTest','ContinuousAodPolicyTest','WallpaperTransitionTimeTest','ImmersiveBackdropPolicyTest','AospScenePolicyTest','AospFrameHandoffTest']:
     subprocess.run([str(jdk/('java'+exe)),'-cp',str(out),'org.aliveclean.'+name],check=True)

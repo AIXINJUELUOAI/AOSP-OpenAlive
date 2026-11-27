@@ -225,9 +225,9 @@ final class RenderLoop {
         if(cosmic instanceof StereoRenderer&&renderedOptions!=null&&options.cosmic==renderedOptions.cosmic&&options.cosmicKeepLock==renderedOptions.cosmicKeepLock){
             ((StereoRenderer)cosmic).configure(options.stereoSensitivity,options.stereoAodAnimation);
             renderedOptions=options;stereoAodAnimation=options.stereoAodAnimation;
-        if(output!=null&&!preview)output.colors(options.revision,value->{if(colorListener!=null)colorListener.accept(options,value);});updateCosmicLifecycle();schedule();return;
+        requestColors(options);updateCosmicLifecycle();schedule();return;
         }
-        if(vivo!=null&&vivo.updateSensitivity(options.vivo))return;
+        if(vivo!=null&&vivo.updateSensitivity(options.vivo)){renderedOptions=options;requestColors(options);return;}
         if(vivo!=null||options.vivo!=null){Surface surface=attachedSurface;release();if(surface!=null&&surface.isValid()){init(surface,width,height);schedule();}return;}
         if((cosmic!=null)!=(options.cosmic!=0)){
             Surface surface=attachedSurface;release();
@@ -250,8 +250,12 @@ final class RenderLoop {
         if(stereoSensor!=null){stereoSensor.close();stereoSensor=null;}
         if(cosmic!=null){cosmic.close();cosmic=null;}
     }
+    private void requestColors(SceneOptions options){
+        if(output!=null&&!preview)output.colors(options.revision,value->{if(colorListener!=null)colorListener.accept(options,value);});
+    }
     private void createScene(SceneOptions options)throws IOException{
         renderedOptions=options;stereoAodAnimation=options.stereoAodAnimation;
+        requestColors(options);
         if(options.vivo!=null){
             try{
                 VivoEngineRuntime runtime=VivoEngineRuntime.prepare(context).get(20,java.util.concurrent.TimeUnit.SECONDS);

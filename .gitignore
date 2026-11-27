@@ -72,3 +72,7 @@ __pycache__/
 !/tools/check_aosp_repository.py
 
 !/tools/check_unlock_decoration.py
+
+!/tools/check_texture_session.py
+
+!/tools/check_scene_palette.py

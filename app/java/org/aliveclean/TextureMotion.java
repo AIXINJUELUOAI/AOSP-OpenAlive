@@ -12,18 +12,18 @@ final class TextureMotion {
 
     TextureMotion(int width,int height,int initialMode,int lockStyle,int homeStyle){
         shared=lockStyle==homeStyle-6;mode=initialMode;
-        lock=track(width,height,initialMode==1||shared&&initialMode==2,lockStyle);
-        home=shared?lock:track(width,height,initialMode==2,homeStyle-6);
+        lock=track(width,height,initialMode!=0,lockStyle);
+        home=shared?lock:track(width,height,initialMode!=0,homeStyle-6);
     }
     private static SceneMotion track(int w,int h,boolean awake,int style){
         return style>=1&&style<=3?new SceneMotion(w,h,awake?1:0,-1,style,6):null;
     }
     void change(int mode,boolean animate){
         if(mode==this.mode){if(!animate)finish();return;}
-        if(shared&&this.mode==1&&mode==2){if(lock!=null)lock.preserveMode(2);this.mode=mode;return;}
+        if(shared&&this.mode!=0&&mode!=0){if(lock!=null){lock.preserveMode(mode);if(!animate)lock.finish();}this.mode=mode;return;}
         if(mode==0){change(lock,0,animate);if(home!=lock)change(home,0,animate);}
         else{
-            change(mode==1?lock:home,1,animate);
+            change(lock,1,animate);if(home!=lock)change(home,1,animate);
             if(shared&&mode==2&&lock!=null)lock.preserveMode(2);
         }
         this.mode=mode;
