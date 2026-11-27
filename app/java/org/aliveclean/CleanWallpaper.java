@@ -1,6 +1,8 @@
 package org.aliveclean;
 
 import android.app.KeyguardManager;
+import android.app.WallpaperColors;
+import android.app.WallpaperManager;
 import android.content.*;
 import android.os.Bundle;
 import android.service.wallpaper.WallpaperService;
@@ -10,6 +12,27 @@ public final class CleanWallpaper extends WallpaperService {
     @Override public Engine onCreateEngine(){return new SceneEngine();}
     final class SceneEngine extends Engine implements SceneChannel.Listener {
         RenderLoop renderer;
+        private WallpaperColors colors,pendingColors;
+        private boolean destroyed;
+        private long pendingColorRevision=-1;
+        @Override public WallpaperColors onComputeColors(){return colors;}
+        private boolean current(SceneOptions snapshot){return !destroyed&&snapshot.revision==getSharedPreferences(SceneOptions.APPLIED,0).getLong("applied_revision",0);}
+        private void publishColors(SceneOptions snapshot,WallpaperColors value){
+            if(isPreview()||!current(snapshot))return;
+            if(value.equals(colors)){pendingColors=null;return;}
+            if(snapshot.revision==pendingColorRevision&&value.equals(pendingColors))return;
+            pendingColors=value;pendingColorRevision=snapshot.revision;
+            Runnable notify=()->{
+                if(!current(snapshot)||pendingColors!=value||pendingColorRevision!=snapshot.revision)return;
+                pendingColors=null;if(!value.equals(colors)){colors=value;notifyColorsChanged();}
+            };
+            android.view.Display display=engineDisplay();
+            if(aosp&&wallpaperVisible&&engineDisplayId()==0&&display!=null&&display.getState()==android.view.Display.STATE_ON
+                &&(getWallpaperFlags()&WallpaperManager.FLAG_SYSTEM)!=0
+                &&getSystemService(android.os.PowerManager.class).isInteractive()&&!getSystemService(KeyguardManager.class).isKeyguardLocked()
+                &&AospColorDelivery.consumeManual(snapshot))AospColorDelivery.beforeNotify(CleanWallpaper.this,platformHandler,value,notify);
+            else notify.run();
+        }
         boolean ambient;
         boolean aosp;
         int alwaysOn=-1,lastScene=1;
@@ -78,6 +101,7 @@ public final class CleanWallpaper extends WallpaperService {
         }};
         @Override public void onCreate(SurfaceHolder holder){
             super.onCreate(holder);aosp=!RootBridge.colorOs(CleanWallpaper.this);renderer=new RenderLoop(CleanWallpaper.this,isPreview()?SceneOptions.DRAFT:SceneOptions.APPLIED);
+            renderer.onColors((snapshot,value)->platformHandler.post(()->publishColors(snapshot,value)));
             readWallpaperDim();
             if(aosp&&!isPreview()&&android.os.Build.VERSION.SDK_INT>=34)try{handoffReceiver=AospHandoffTransport.install(CleanWallpaper.this,e->acceptHandoff(e.action,e.extras));}catch(RuntimeException e){android.util.Log.w("AliveClean","AOSP handoff receiver unavailable",e);}
             try{getContentResolver().registerContentObserver(android.provider.Settings.Secure.getUriFor("oplus_customize_settings_dark_wallpaper"),false,dimSetting);dimObserverRegistered=true;
@@ -191,6 +215,6 @@ public final class CleanWallpaper extends WallpaperService {
             if(renderer!=null&&frame.width()>0&&frame.height()>0)renderer.touch(event.getActionMasked(),event.getX()/frame.width(),event.getY()/frame.height());
         }
         @Override public void onSurfaceDestroyed(SurfaceHolder h){clearHandoff();renderer.detach();super.onSurfaceDestroyed(h);}
-        @Override public void onDestroy(){clearHandoff();if(handoffReceiver!=null)unregisterReceiver(handoffReceiver);platformHandler.removeCallbacksAndMessages(null);SceneChannel.remove(this);displayManager.unregisterDisplayListener(displays);unregisterReceiver(state);unregisterReceiver(scenes);if(regionObserverRegistered)getContentResolver().unregisterContentObserver(area);if(dimObserverRegistered)getContentResolver().unregisterContentObserver(dimSetting);renderer.close();super.onDestroy();}
+        @Override public void onDestroy(){destroyed=true;pendingColors=null;clearHandoff();if(handoffReceiver!=null)unregisterReceiver(handoffReceiver);platformHandler.removeCallbacksAndMessages(null);SceneChannel.remove(this);displayManager.unregisterDisplayListener(displays);unregisterReceiver(state);unregisterReceiver(scenes);if(regionObserverRegistered)getContentResolver().unregisterContentObserver(area);if(dimObserverRegistered)getContentResolver().unregisterContentObserver(dimSetting);renderer.close();super.onDestroy();}
     }
 }

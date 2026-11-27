@@ -1,6 +1,8 @@
 package org.aliveclean;
 
 import android.content.Context;
+import android.app.WallpaperColors;
+import java.util.function.BiConsumer;
 import android.graphics.*;
 import android.opengl.*;
 import android.os.*;
@@ -23,6 +25,15 @@ final class RenderLoop {
     private WallpaperRenderer cosmic;
     private StereoSensor stereoSensor;
     private SceneOptions renderedOptions;
+    private volatile BiConsumer<SceneOptions,WallpaperColors> colorListener;
+    private WallpaperColors pendingColors,lastReportedColors;
+    private long lastReportedColorRevision=-1;
+    void onColors(BiConsumer<SceneOptions,WallpaperColors> listener){colorListener=listener;}
+    private void sampleColors(Bitmap bitmap){
+        if(preview||colorListener==null)return;
+        pendingColors=null;
+        try{pendingColors=PhotoPalette.colors(bitmap,width,height);}catch(RuntimeException unavailable){Log.w("AliveClean","Wallpaper colors unavailable",unavailable);}
+    }
     private boolean stereoAodAnimation=true;
     private VivoEngineScene vivo;
     private boolean vivoDarkWallpaper;
@@ -55,6 +66,10 @@ final class RenderLoop {
     });}
     void clearHandoff(){handler.post(()->{handoff=null;frameHandoff.clear();});}
     private void swapped(){
+        if(pendingColors!=null&&renderedOptions!=null&&colorListener!=null){
+            WallpaperColors value=pendingColors;pendingColors=null;
+            if(!value.equals(lastReportedColors)||lastReportedColorRevision!=renderedOptions.revision){lastReportedColors=value;lastReportedColorRevision=renderedOptions.revision;colorListener.accept(renderedOptions,value);}
+        }
         boolean moving=vivo!=null?vivo.transitionActive():cosmic!=null?cosmic.motion().active():
             motion!=null&&(motion.transitionActive()||textureMotion.active()||frameMotion!=null&&frameMotion.active());
         frameHandoff.swapped(mode,SystemClock.uptimeMillis(),moving);
@@ -64,6 +79,7 @@ final class RenderLoop {
     private final Runnable clockFallback=()->reportClock(false);
     private final AodMotionWindow aodMotion=new AodMotionWindow();
     private final boolean preview;
+    private final boolean aosp;
     private AodRegion aodRegion;
     private int displayId;
     private volatile boolean closed;
@@ -77,7 +93,7 @@ final class RenderLoop {
     private boolean cropQueued,cropFinal;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener changes=(p,key)->reload();
     RenderLoop(Context context){this(context,SceneOptions.APPLIED);}
-    RenderLoop(Context context,String name){this.context=context.getApplicationContext();preview=SceneOptions.DRAFT.equals(name);preferences=context.getSharedPreferences(name,0);thread.start();handler=new Handler(thread.getLooper());preferences.registerOnSharedPreferenceChangeListener(changes);}
+    RenderLoop(Context context,String name){this.context=context.getApplicationContext();aosp=!RootBridge.colorOs(context);preview=SceneOptions.DRAFT.equals(name);preferences=context.getSharedPreferences(name,0);thread.start();handler=new Handler(thread.getLooper());preferences.registerOnSharedPreferenceChangeListener(changes);}
     void attach(Surface surface,int w,int h){handler.post(()->{release();if(!surface.isValid()||w<1||h<1)return;try{init(surface,w,h);schedule();}catch(Exception e){Log.e("AliveClean","Renderer initialization failed",e);release();}});}
     void touch(int action,float x,float y){handler.post(()->{if(vivo!=null)vivo.touch(action,x,y);if(cosmic!=null&&action==0){cosmic.interaction();schedule();}});}
     void vivoDarkWallpaper(boolean dark){handler.post(()->{vivoDarkWallpaper=dark;if(vivo!=null){vivo.darkWallpaper(dark,renderingVisible());schedule();}});}
@@ -122,6 +138,7 @@ final class RenderLoop {
         handler.post(()->{displayId=display;aodRegion=region;applyAodRegion();schedule();});
     }
     private void applyAodRegion(){
+        if(aosp)return; // A ColorOS clock rectangle must not override the AOSP photo anchor.
         if(cosmic!=null&&aodRegion!=null&&aodRegion.fits(displayId,width,height))cosmic.motion().follow(aodRegion.sceneX(),aodRegion.sceneY());
         if(motion!=null&&aodRegion!=null&&aodRegion.fits(displayId,width,height)){
             if(frameMotion==null)motion.followClock(aodRegion.sceneX(),aodRegion.sceneY());
@@ -258,6 +275,7 @@ final class RenderLoop {
             // repeatedly miss that mask, leaving the old shape until the end.
             masks=new MaskFrames(context.getAssets(),handler,()->{if(renderingVisible()&&scene!=0)render(frameTime);},style);
         }
+        if(aosp){motion.aodPosition(0,.05f);if(frameMotion!=null)frameMotion.aodPosition(0,.05f);}
         applyAodRegion();
         choreographer=Choreographer.getInstance();pacer.reset();
         NativeScene.tint(scene,options.color);
@@ -293,7 +311,7 @@ final class RenderLoop {
         File file=new File(context.getFilesDir(),name);Bitmap bitmap=null;
         if(file.exists())try{android.graphics.ImageDecoder.Source source=android.graphics.ImageDecoder.createSource(file);bitmap=android.graphics.ImageDecoder.decodeBitmap(source,(decoder,info,s)->{int w=info.getSize().getWidth(),h=info.getSize().getHeight();float ratio=Math.min(1f,2048f/Math.max(w,h));decoder.setTargetSize(Math.max(1,(int)(w*ratio)),Math.max(1,(int)(h*ratio)));decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);});}catch(IOException e){Log.e("AliveClean","Photo decode failed",e);}
         if(bitmap==null){bitmap=Bitmap.createBitmap(720,1440,Bitmap.Config.ARGB_8888);Canvas canvas=new Canvas(bitmap);Paint p=new Paint(3);p.setShader(new LinearGradient(0,0,720,1440,new int[]{0xff183955,0xffce865c,0xff5b526e},null,Shader.TileMode.CLAMP));canvas.drawRect(0,0,720,1440,p);p.setShader(null);p.setColor(0xffe6b282);canvas.drawCircle(490,480,230,p);p.setColor(0xff254452);canvas.drawOval(-220,800,930,1880,p);}
-        if(primary)aspect=(float)bitmap.getWidth()/bitmap.getHeight();else{homeWidth=bitmap.getWidth();homeHeight=bitmap.getHeight();}int id=upload(bitmap);bitmap.recycle();return id;
+        if(primary)aspect=(float)bitmap.getWidth()/bitmap.getHeight();else{homeWidth=bitmap.getWidth();homeHeight=bitmap.getHeight();}sampleColors(bitmap);int id=upload(bitmap);bitmap.recycle();return id;
     }
     private static int upload(Bitmap bitmap){
         int[] ids=new int[1];GLES30.glGenTextures(1,ids,0);GLES30.glBindTexture(GLES30.GL_TEXTURE_2D,ids[0]);
@@ -354,5 +372,5 @@ final class RenderLoop {
         }catch(Exception e){Log.e("AliveClean","Frame failed",e);release();}
     }
     private void closeFrame(){if(textureMotion!=null){textureMotion.close();textureMotion=null;}if(scene!=0)reportClock(false);frameSample.clear();if(frameMotion!=null){frameMotion.close();frameMotion=null;}if(masks!=null){masks.close();masks=null;}}
-    private void release(){if(handoff!=null)handoff.cancel();handoff=null;frameHandoff.clear();stopFrames();handler.removeCallbacks(clockFallback);if(vivo!=null){vivo.close();vivo=null;}closeCosmic();handler.removeCallbacks(reloadTask);closeFrame();if(motion!=null){motion.close();motion=null;}if(display!=EGL14.EGL_NO_DISPLAY){if(scene!=0){NativeScene.destroy(scene);scene=0;}clearAuxiliary();GLES30.glDeleteTextures(2,new int[]{photo,decorator},0);photo=decorator=0;EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT);if(window!=EGL14.EGL_NO_SURFACE)EGL14.eglDestroySurface(display,window);if(egl!=EGL14.EGL_NO_CONTEXT)EGL14.eglDestroyContext(display,egl);EGL14.eglTerminate(display);EGL14.eglReleaseThread();}display=EGL14.EGL_NO_DISPLAY;egl=EGL14.EGL_NO_CONTEXT;window=EGL14.EGL_NO_SURFACE;}
+    private void release(){pendingColors=null;if(handoff!=null)handoff.cancel();handoff=null;frameHandoff.clear();stopFrames();handler.removeCallbacks(clockFallback);if(vivo!=null){vivo.close();vivo=null;}closeCosmic();handler.removeCallbacks(reloadTask);closeFrame();if(motion!=null){motion.close();motion=null;}if(display!=EGL14.EGL_NO_DISPLAY){if(scene!=0){NativeScene.destroy(scene);scene=0;}clearAuxiliary();GLES30.glDeleteTextures(2,new int[]{photo,decorator},0);photo=decorator=0;EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT);if(window!=EGL14.EGL_NO_SURFACE)EGL14.eglDestroySurface(display,window);if(egl!=EGL14.EGL_NO_CONTEXT)EGL14.eglDestroyContext(display,egl);EGL14.eglTerminate(display);EGL14.eglReleaseThread();}display=EGL14.EGL_NO_DISPLAY;egl=EGL14.EGL_NO_CONTEXT;window=EGL14.EGL_NO_SURFACE;}
 }

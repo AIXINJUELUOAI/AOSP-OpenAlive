@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 final class SceneOptions {
     static final String APPLIED="scene", DRAFT="scene.preview";
     final int aod,lock,home,color,cosmic;
+    final long revision,appliedUptime;
     final VivoOptions vivo;
     final String photo,homePhoto,framePhoto;
     final boolean followLock,framePair,cosmicKeepLock;
@@ -15,6 +16,7 @@ final class SceneOptions {
     final float frameX,frameY,frameSize,frameAngle;
 
     SceneOptions(SharedPreferences prefs) {
+        revision=prefs.getLong("applied_revision",0);appliedUptime=prefs.getLong("applied_uptime",0);
         int a=prefs.getInt("aod",0),l=prefs.getInt("lock",2),h=prefs.getInt("home",6);
         vivo=VivoOptions.parse(prefs.getString("vivo",""));
         int c=prefs.getInt("cosmic",0);cosmic=supportedCosmic(c)?c:0;
@@ -47,7 +49,7 @@ final class SceneOptions {
     boolean pairedFrame(){return aod==1&&framePair;}
 
     boolean save(SharedPreferences target) {
-        return target.edit().putString("vivo",vivo==null?"":vivo.json()).putInt("aod",aod).putInt("cosmic",cosmic).putInt("lock",lock)
+        return target.edit().putLong("applied_revision",System.nanoTime()).putLong("applied_uptime",android.os.SystemClock.uptimeMillis()).putString("vivo",vivo==null?"":vivo.json()).putInt("aod",aod).putInt("cosmic",cosmic).putInt("lock",lock)
             .putBoolean("cosmic_keep_lock",cosmicKeepLock)
             .putInt("stereo_sensitivity",stereoSensitivity).putBoolean("stereo_aod_animation",stereoAodAnimation)
             .putBoolean("cosmic_continuous_aod",cosmicContinuousAod)

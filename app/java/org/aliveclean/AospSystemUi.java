@@ -11,13 +11,14 @@ import java.lang.reflect.*;
 /** Project the selected user's own ambient wallpaper through the host's Flow implementation. */
 final class AospSystemUi {
     static void install(ClassLoader loader){
+        AospColorDelivery.install(loader,XposedBridge::log);
         try{
             final Access access=new Access(loader);
             AospAmbientAccess.deoptimize(access.constructor);
             AospAmbientAccess.hook(access.constructor,new XC_MethodHook(){
                 @Override protected void afterHookedMethod(MethodHookParam call){
                     if(call.hasThrowable())return;
-                    try{access.project(call.thisObject,call.args[3],(Context)call.args[5]);}
+                    try{access.project(call.thisObject,call.args[3],(Context)call.args[5]);AospColorDelivery.connect((Context)call.args[5],XposedBridge::log);}
                     catch(Throwable failure){XposedBridge.log("OpenAlive AOSP projection: "+failure.getClass().getSimpleName());}
                 }
             });

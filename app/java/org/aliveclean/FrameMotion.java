@@ -79,6 +79,9 @@ final class FrameMotion {
     }
     void followClock(float x,float y){
         if(style.id==1)return;
+        aodPosition(x,y);
+    }
+    void aodPosition(float x,float y){
         anchorX=x;anchorY=y;
         if(mode!=0)return;
         if(!active()){values[4]=x;values[5]=y;return;}

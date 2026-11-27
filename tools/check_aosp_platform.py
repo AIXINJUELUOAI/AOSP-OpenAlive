@@ -102,7 +102,7 @@ FILES.update({
 final class AospSystemUi {
  static class Access {boolean own=true;Object token(Object repo){return own?repo:null;}}
  static Class<?> type(ClassLoader l,String n)throws ClassNotFoundException{return Class.forName(n,false,l);}
- static Field field(Class<?> c,String n,Class<?> type)throws Exception{Field f=c.getDeclaredField(n);f.setAccessible(true);if(f.getType()!=type)throw new NoSuchFieldException(n);return f;}
+ static Field field(Class<?> c,String n,Class<?> type)throws ReflectiveOperationException{Field f=c.getDeclaredField(n);f.setAccessible(true);if(f.getType()!=type)throw new NoSuchFieldException(n);return f;}
  static Field repositoryField(ClassLoader l,Class<?> c,String n)throws Exception{Field f=c.getDeclaredField(n);f.setAccessible(true);return f;}
 }""",
 'org/aliveclean/AospSleepHandoff.java':"""package org.aliveclean;import java.lang.reflect.*;
@@ -197,13 +197,113 @@ public class AospVisualContentTest {
  }
 }"""
 })
+
+FILES.update({
+'android/app/WallpaperManager.java':"""package android.app;public class WallpaperManager {
+ public static final int FLAG_LOCK=2,FLAG_SYSTEM=1;public WallpaperInfo info;public int id=42;
+ public WallpaperInfo getWallpaperInfo(){return info;}public WallpaperInfo getWallpaperInfo(int which){return info;}public int getWallpaperId(int which){return id;}
+ public interface OnColorsChangedListener {void onColorsChanged(WallpaperColors c,int which,int user);}
+}""",
+'android/app/WallpaperColors.java':"""package android.app;import android.graphics.Bitmap;public class WallpaperColors {
+ public final int color;public WallpaperColors(int c){color=c;}public boolean equals(Object o){return o instanceof WallpaperColors&&color==((WallpaperColors)o).color;}
+ public static WallpaperColors fromBitmap(Bitmap b){long sum=0;for(int y=0;y<b.h;y++)for(int x=0;x<b.w;x++)sum+=b.pixels[y][x];return new WallpaperColors((int)(sum/(b.w*b.h)));}
+}""",
+'android/graphics/Bitmap.java':"""package android.graphics;public class Bitmap {
+ public final int w,h;public final int[][] pixels;public boolean recycled;public Bitmap(int x,int y){w=x;h=y;pixels=new int[h][w];}
+ public int getWidth(){return w;}public int getHeight(){return h;}public void recycle(){recycled=true;}
+ public static Bitmap createBitmap(Bitmap b,int l,int t,int w,int h){if(l==0&&t==0&&w==b.w&&h==b.h)return b;Bitmap n=new Bitmap(w,h);for(int y=0;y<h;y++)for(int x=0;x<w;x++)n.pixels[y][x]=b.pixels[t+y][l+x];return n;}
+}""",
+'android/content/Intent.java':"""package android.content;import java.util.*;public class Intent {
+ public static final int FLAG_RECEIVER_FOREGROUND=1;final String action;final Map<String,Object> extras=new HashMap<>();public Intent(String a){action=a;}public String getAction(){return action;}
+ public Intent setPackage(String p){return this;}public Intent addFlags(int f){return this;}public Intent putExtra(String n,Object v){extras.put(n,v);return this;}public <T>T getParcelableExtra(String n,Class<T> c){return c.cast(extras.get(n));}
+}""",
+'android/content/IntentFilter.java':'package android.content;public class IntentFilter {public IntentFilter(String a){}}',
+'android/content/BroadcastReceiver.java':'package android.content;public abstract class BroadcastReceiver {public int senderUid;public String senderPackage;public abstract void onReceive(Context c,Intent i);}',
+'android/content/pm/PackageManager.java':'package android.content.pm;public class PackageManager {public int uid=10226;public int getPackageUid(String n,int f)throws NameNotFoundException{return uid;}public static class NameNotFoundException extends Exception {}}',
+'android/content/Context.java':"""package android.content;public class Context {
+ public static final int RECEIVER_EXPORTED=2;public final android.content.pm.PackageManager packages=new android.content.pm.PackageManager();
+ public final android.app.WallpaperManager wallpaper=new android.app.WallpaperManager();public final android.os.PowerManager power=new android.os.PowerManager();public final android.app.KeyguardManager guard=new android.app.KeyguardManager();
+ public BroadcastReceiver receiver;public boolean sendFail;public Context getApplicationContext(){return this;}public android.content.pm.PackageManager getPackageManager(){return packages;}
+ @SuppressWarnings("unchecked") public <T>T getSystemService(Class<T> c){return (T)(c==android.app.WallpaperManager.class?wallpaper:c==android.os.PowerManager.class?power:guard);}
+ public Intent registerReceiver(BroadcastReceiver r,IntentFilter f,int flags){receiver=r;return null;}
+ public void sendOrderedBroadcast(Intent i,String p,android.os.Bundle o,BroadcastReceiver done,android.os.Handler h,int code,String d,android.os.Bundle extra){if(sendFail)throw new IllegalStateException("broadcast");done.onReceive(this,new Intent("done"));}
+}""",
+'android/app/Activity.java':'package android.app;public class Activity {public static final int RESULT_CANCELED=0;}',
+'android/app/BroadcastOptions.java':'package android.app;public class BroadcastOptions {}',
+'android/app/KeyguardManager.java':'package android.app;public class KeyguardManager {public boolean locked;public boolean isKeyguardLocked(){return locked;}}',
+'android/os/PowerManager.java':'package android.os;public class PowerManager {public boolean interactive=true;public boolean isInteractive(){return interactive;}}',
+'android/os/Bundle.java':'package android.os;public class Bundle {}',
+'android/os/Process.java':'package android.os;public class Process {public static UserHandle myUserHandle(){return new UserHandle(0);}}',
+'android/os/UserHandle.java':'package android.os;public class UserHandle {final int id;public UserHandle(int n){id=n;}public static UserHandle getUserHandleForUid(int u){return new UserHandle(u/100000);}public boolean equals(Object o){return o instanceof UserHandle&&id==((UserHandle)o).id;}}',
+'android/os/Handler.java':'package android.os;public class Handler {Runnable pending;public Handler(Looper l){}public boolean post(Runnable r){r.run();return true;}public boolean postDelayed(Runnable r,long t){pending=r;return true;}public boolean hasCallbacks(Runnable r){return pending==r;}public void removeCallbacks(Runnable r){if(pending==r)pending=null;}}',
+'org/aliveclean/AospHandoffTransport.java':"""package org.aliveclean;import android.content.BroadcastReceiver;final class AospHandoffTransport {
+ static android.os.Bundle identityOptions(){return new android.os.Bundle();}static int sentUid(BroadcastReceiver r){return r.senderUid;}static String sentPackage(BroadcastReceiver r){return r.senderPackage;}
+}""",
+'org/aliveclean/CleanWallpaper.java':'package org.aliveclean;public class CleanWallpaper {}',
+'org/aliveclean/SceneOptions.java':'package org.aliveclean;final class SceneOptions {final long revision,appliedUptime;SceneOptions(long r,long t){revision=r;appliedUptime=t;}}',
+'com/android/systemui/settings/UserTracker.java':'package com.android.systemui.settings;public interface UserTracker {}',
+'com/android/systemui/settings/UserTrackerImpl.java':'package com.android.systemui.settings;public class UserTrackerImpl implements UserTracker {public int user;public int getUserId(){return user;}}',
+'com/android/systemui/theme/ThemeOverlayController.java':"""package com.android.systemui.theme;public class ThemeOverlayController {
+ public boolean mAcceptColorEvents;public com.android.systemui.settings.UserTracker mUserTracker=new com.android.systemui.settings.UserTrackerImpl();
+ public ThemeOverlayController$2 mOnColorsChangedListener=new ThemeOverlayController$2(this);
+}""",
+'com/android/systemui/theme/ThemeOverlayController$2.java':"""package com.android.systemui.theme;public class ThemeOverlayController$2 implements android.app.WallpaperManager.OnColorsChangedListener {
+ public ThemeOverlayController this$0;public ThemeOverlayController$2(ThemeOverlayController c){this$0=c;}public void onColorsChanged(android.app.WallpaperColors c,int which,int user){}
+}""",
+'org/aliveclean/AospColorDeliveryTest.java':"""package org.aliveclean;
+import android.app.*;import android.content.*;import android.os.*;import de.robv.android.xposed.*;import java.lang.reflect.*;import java.util.*;import com.android.systemui.theme.*;
+public class AospColorDeliveryTest {
+ static int checks;static void check(boolean v){checks++;if(!v)throw new AssertionError("color "+checks);}
+ static Context context=new Context();static ThemeOverlayController theme=new ThemeOverlayController();static Method callback;static WallpaperColors colors=new WallpaperColors(22);
+ static void arm(int uid,String pkg,WallpaperColors value){context.receiver.senderUid=uid;context.receiver.senderPackage=pkg;context.receiver.onReceive(context,new Intent("org.aliveclean.aosp.MANUAL_COLOR").putExtra("colors",value));}
+ static void arm(){arm(10226,"org.aliveclean",colors);}
+ static boolean callback(WallpaperColors c,int flags,int user,boolean error)throws Throwable{
+  XC_MethodHook.MethodHookParam p=XposedBridge.before(callback,theme.mOnColorsChangedListener,c,flags,user);boolean during=theme.mAcceptColorEvents;
+  XposedBridge.finish(p,null,error?new Error("native"):null);return during;
+ }
+ public static void main(String[] args)throws Throwable{
+  context.wallpaper.info=new WallpaperInfo(new ComponentName("org.aliveclean","org.aliveclean.CleanWallpaper"));
+  List<String> logs=new ArrayList<>();AospColorDelivery.install(AospColorDeliveryTest.class.getClassLoader(),logs::add);check(logs.get(0).contains("READY"));AospColorDelivery.connect(context,logs::add);check(context.receiver!=null);
+  callback=theme.mOnColorsChangedListener.getClass().getDeclaredMethod("onColorsChanged",WallpaperColors.class,int.class,int.class);
+  check(!callback(colors,1,0,false));arm();check(callback(new WallpaperColors(22),1,0,false));check(!theme.mAcceptColorEvents);check(!callback(colors,1,0,false));
+  arm();check(callback(colors,3,0,true));check(!theme.mAcceptColorEvents);
+  arm(9999,"org.aliveclean",colors);check(!callback(colors,1,0,false));arm(10226,"foreign",colors);check(!callback(colors,1,0,false));arm(110226,"org.aliveclean",colors);check(!callback(colors,1,0,false));
+  arm();check(!callback(new WallpaperColors(33),1,0,false));check(!callback(colors,2,0,false));check(!callback(colors,1,1,false));check(callback(colors,1,0,false));
+  arm();context.wallpaper.id++;check(!callback(colors,1,0,false));context.wallpaper.id--;check(callback(colors,1,0,false));
+  arm();SystemClock.now+=2500;check(!callback(colors,1,0,false));
+  context.power.interactive=false;arm();check(!callback(colors,1,0,false));context.power.interactive=true;
+  context.guard.locked=true;arm();check(!callback(colors,1,0,false));context.guard.locked=false;
+  arm();context.power.interactive=false;check(!callback(colors,1,0,false));context.power.interactive=true;check(callback(colors,1,0,false));
+  context.wallpaper.info=new WallpaperInfo(new ComponentName("foreign","foreign.Wallpaper"));arm();check(!callback(colors,1,0,false));context.wallpaper.info=new WallpaperInfo(new ComponentName("org.aliveclean","org.aliveclean.CleanWallpaper"));
+  theme.mAcceptColorEvents=true;arm();check(callback(colors,1,0,false));check(theme.mAcceptColorEvents);theme.mAcceptColorEvents=false;check(!callback(colors,1,0,false));
+  check(AospColorDelivery.consumeManual(new SceneOptions(9,SystemClock.now)));check(!AospColorDelivery.consumeManual(new SceneOptions(9,SystemClock.now)));
+  check(!AospColorDelivery.consumeManual(new SceneOptions(10,SystemClock.now+1)));check(!AospColorDelivery.consumeManual(new SceneOptions(11,SystemClock.now-5000)));check(!AospColorDelivery.consumeManual(new SceneOptions(0,SystemClock.now)));
+  int[] calls={0};Handler main=new Handler(Looper.getMainLooper());AospColorDelivery.beforeNotify(context,main,colors,()->calls[0]++);check(calls[0]==1);
+  context.sendFail=true;AospColorDelivery.beforeNotify(context,main,colors,()->calls[0]++);check(calls[0]==2);
+  System.out.println("AOSP_COLOR_DELIVERY_OK checks="+checks);
+ }
+}""",
+'org/aliveclean/PhotoPaletteTest.java':"""package org.aliveclean;import android.graphics.Bitmap;
+public class PhotoPaletteTest {
+ static int checks;static void check(boolean v){checks++;if(!v)throw new AssertionError("palette "+checks);}
+ public static void main(String[] args){
+  Bitmap landscape=new Bitmap(200,100);for(int y=0;y<100;y++)for(int x=0;x<200;x++)landscape.pixels[y][x]=x<50?100:x>=150?100:20;
+  check(PhotoPalette.colors(landscape,100,100).color==20);check(!landscape.recycled);check(PhotoPalette.colors(landscape,200,100).color==60);check(!landscape.recycled);
+  Bitmap portrait=new Bitmap(100,200);for(int y=0;y<200;y++)for(int x=0;x<100;x++)portrait.pixels[y][x]=y<50?100:y>=150?200:50;
+  check(PhotoPalette.colors(portrait,100,100).color==50);check(!portrait.recycled);
+  Bitmap single=new Bitmap(1,1);single.pixels[0][0]=55;check(PhotoPalette.colors(single,10,100).color==55);check(!single.recycled);
+  System.out.println("PHOTO_PALETTE_OK checks="+checks);
+ }
+}"""
+})
+
 sources=[]
 for name,text in FILES.items():
  p=OUT/'src'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text,encoding='utf-8');sources.append(p)
-for name in ['AppliedWallpaper','AospAmbientAccess','AospDozeBlur','AospVisualContent']:sources.append(ROOT/'app/java/org/aliveclean'/(name+'.java'))
+for name in ['AppliedWallpaper','AospAmbientAccess','AospDozeBlur','AospVisualContent','AospColorDelivery','PhotoPalette','PhotoViewport']:sources.append(ROOT/'app/java/org/aliveclean'/(name+'.java'))
 classes=OUT/'classes';classes.mkdir(exist_ok=True)
 subprocess.run([str(JDK/('javac'+EXE)),'-encoding','UTF-8','-source','8','-target','8','-d',str(classes),*map(str,sources)],check=True)
 subprocess.run([str(JDK/('java'+EXE)),'-cp',str(classes),'org.aliveclean.AospBindingTest'],check=True)
 
-for test in ['AospDozeBlurTest','AospVisualContentTest']:
+for test in ['AospDozeBlurTest','AospVisualContentTest','AospColorDeliveryTest','PhotoPaletteTest']:
  subprocess.run([str(JDK/('java'+EXE)),'-cp',str(classes),'org.aliveclean.'+test],check=True)

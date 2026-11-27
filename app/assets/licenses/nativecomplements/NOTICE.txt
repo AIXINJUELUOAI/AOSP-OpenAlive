@@ -3,4 +3,4 @@ Source: https://github.com/AIXINJUELUOAI/NativeComplements
 The adapted platform integration is provided under the included Apache License 2.0.
 Changes include the OpenAlive component identity, legacy Xposed API integration,
 a native wallpaper application Activity, authenticated sleep/wake frame handoff,
-and selected-wallpaper doze blur projection.
+selected-wallpaper doze blur projection, and authenticated manual palette delivery.

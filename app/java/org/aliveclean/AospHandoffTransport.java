@@ -20,13 +20,16 @@ public final class AospHandoffTransport {
         return expected>=0&&expected/100000==ownUid/100000&&sent==expected&&SYSTEM_UI.equals(sentPackage);
     }
     public static void send(Context context,String action,Bundle extras){
-        BroadcastOptions options=BroadcastOptions.makeBasic();try{BroadcastOptions.class.getMethod("setShareIdentityEnabled",boolean.class).invoke(options,true);}catch(Exception unavailable){throw new IllegalStateException(unavailable);}
         Intent intent=new Intent(ACTION).setPackage("org.aliveclean").addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             .putExtra("command",action).putExtra("payload",extras);
-        context.sendBroadcast(intent,null,options.toBundle());
+        context.sendBroadcast(intent,null,identityOptions());
     }
-    private static int sentUid(BroadcastReceiver r){try{return (Integer)BroadcastReceiver.class.getMethod("getSentFromUid").invoke(r);}catch(Exception unknown){return -1;}}
-    private static String sentPackage(BroadcastReceiver r){try{return (String)BroadcastReceiver.class.getMethod("getSentFromPackage").invoke(r);}catch(Exception unknown){return null;}}
+    static Bundle identityOptions(){
+        BroadcastOptions options=BroadcastOptions.makeBasic();try{BroadcastOptions.class.getMethod("setShareIdentityEnabled",boolean.class).invoke(options,true);}catch(Exception unavailable){throw new IllegalStateException(unavailable);}
+        return options.toBundle();
+    }
+    static int sentUid(BroadcastReceiver r){try{return (Integer)BroadcastReceiver.class.getMethod("getSentFromUid").invoke(r);}catch(Exception unknown){return -1;}}
+    static String sentPackage(BroadcastReceiver r){try{return (String)BroadcastReceiver.class.getMethod("getSentFromPackage").invoke(r);}catch(Exception unknown){return null;}}
     public static BroadcastReceiver install(Context context,Consumer<Envelope> receive){
         final int expected;
         try{expected=context.getPackageManager().getApplicationInfo(SYSTEM_UI,0).uid;}
