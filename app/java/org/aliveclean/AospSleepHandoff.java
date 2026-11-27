@@ -190,6 +190,7 @@ public final class AospSleepHandoff {
             if(!active)return;
             try{View value=view();Display d=value==null?null:value.getDisplay();
                 if(d==null||d.getDisplayId()!=0||!PortraitGeometry.sameDisplay(width,height,value.getWidth(),value.getHeight())){cancel("display-size");return;}
+                if(waking&&!AospRotationHandoff.wakeStable(rotation,width,height,d.getRotation(),value.getWidth(),value.getHeight())){cancel("wake-display-config");return;}
                 rotationHandoff.changed(rotation,d.getRotation(),SystemClock.uptimeMillis());rotation=d.getRotation();width=value.getWidth();height=value.getHeight();
             }catch(ReflectiveOperationException|RuntimeException unknown){cancel("display-unknown");}
         }
@@ -337,6 +338,11 @@ public final class AospSleepHandoff {
         }
         /** Content released by the bounded sleep path fades in; wake or cancellation shows it at once. */
         boolean contentFade(){return active&&!waking;}
+        boolean wakeOnKeyguard(Object owner)throws ReflectiveOperationException {
+            Object guard=keyguard.get(owner),snapshot=state.get(owner);
+            return showing.getBoolean(guard)&&stateShowing.getBoolean(snapshot)
+                &&!going.getBoolean(guard)&&!fading.getBoolean(guard)&&!stateGoing.getBoolean(snapshot);
+        }
         boolean visualSafe()throws ReflectiveOperationException {return safe(waking,false);}
         boolean safe()throws ReflectiveOperationException {return !waking&&safe(false);}
         boolean safe(boolean awake)throws ReflectiveOperationException {return safe(awake,!awake);}
@@ -347,6 +353,8 @@ public final class AospSleepHandoff {
             if(!enabled||!active||SystemClock.uptimeMillis()>=expires||owner==null||view==null||!view.isAttachedToWindow())return false;
             Display display=view.getDisplay();
             if(display==null||display.getDisplayId()!=Display.DEFAULT_DISPLAY||(display.getState()!=Display.STATE_ON&&display.getState()!=Display.STATE_DOZE))return false;
+            // Check at draw time too; display callbacks can arrive after the first rotated UI frame.
+            if(awake&&(!AospRotationHandoff.wakeStable(rotation,width,height,display.getRotation(),view.getWidth(),view.getHeight())||!wakeOnKeyguard(owner)))return false;
             PowerManager power=view.getContext().getSystemService(PowerManager.class);
             if(power==null||power.isInteractive()!=awake||awake&&display.getState()!=Display.STATE_ON)return false;
             Object now=selection.token(repo(owner));
@@ -377,6 +385,7 @@ public final class AospSleepHandoff {
             if(!enabled||active)return;
             try{
                 Object owner=window.get();View view=view();if(owner==null||view==null||view.getDisplay()==null||view.getDisplay().getDisplayId()!=0)return;
+                if(awake&&!wakeOnKeyguard(owner))return;
                 Object repo=repo(owner);Object token=selection.token(repo);int expected=selection.uid(repo);
                 if(token==null||expected<0||expected/100000!=android.os.Process.myUid()/100000)return;
                 identity=token;uid=expected;nonce=UUID.randomUUID().toString();expires=SystemClock.uptimeMillis()+(awake?WAKE_MS:MAX_MS);active=true;ready=false;resent=false;waking=awake;contentDone=false;
@@ -412,7 +421,7 @@ public final class AospSleepHandoff {
         }
         void beforeLayout(Object owner)throws ReflectiveOperationException {
             if(restoring||!active||owner!=window.get())return;
-            if(waking){if(visual&&!visualSafe())cancelLater("wake-state");return;}
+            if(waking){if(ready&&!visualSafe())cancelLater("wake-state");return;}
             // From the sleep signal on, request the wallpaper before keyguard reports showing: otherwise the
             // shade window comes up ~30-50ms before the wallpaper and that gap is a black frame.
             if(safe(false,false)){
