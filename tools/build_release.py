@@ -92,6 +92,7 @@ with zipfile.ZipFile(xz_source) as upstream:
 sources=sorted((ROOT/'app/java').rglob('*.java'))+sorted((OUT/'generated').rglob('*.java'))+sorted((OUT/'xz-source').rglob('*.java'))
 javac_args('app',['-encoding','UTF-8','-source','8','-target','8','-bootclasspath',str(ANDROID)+os.pathsep+str(BT/'core-lambda-stubs.jar'),
     '-classpath',os.pathsep.join(map(str,[xposed,OUT/'ui-api',ort_jar])),'-d',OUT/'classes',*sources])
+run(sys.executable,ROOT/'tools/check_unlock_decoration.py')
 # Use the Java launcher's argument file as well: a fresh checkout in a longer
 # Windows path can exceed CreateProcess's command-line limit with all class files.
 d8_args=OUT/'d8.args'

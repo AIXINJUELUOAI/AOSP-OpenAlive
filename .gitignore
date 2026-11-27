@@ -70,3 +70,5 @@ __pycache__/
 !/tools/check_portrait_surface.py
 
 !/tools/check_aosp_repository.py
+
+!/tools/check_unlock_decoration.py

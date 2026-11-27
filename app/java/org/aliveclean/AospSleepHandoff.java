@@ -83,7 +83,7 @@ public final class AospSleepHandoff {
                     try{
                         View view=(View)p.thisObject;if(h.sameRoot(view))h.scrim=new WeakReference<>(view);
                         boolean clip=h.enabled&&h.ready&&h.visualSafe()&&h.sameRoot(view);
-                        if(clip&&h.waking&&h.contentDone&&h.revealAmount.getFloat(view)>=1f){h.cancelLater("wake-finished");clip=false;}
+                        if(clip&&h.waking&&h.contentDone&&h.revealAmount.getFloat(view)>=1f)clip=false;
                         if(clip){Canvas c=(Canvas)p.args[0];p.setObjectExtra("openalive.canvas",c.save());c.clipRect(0,0,0,0);h.visual=true;}
                     }catch(Exception e){h.cancel("draw-unknown");}
                 }
@@ -112,7 +112,7 @@ public final class AospSleepHandoff {
                 AospAmbientAccess.deoptimize(ripple);
                 hooks.add(AospAmbientAccess.hook(ripple,new XC_MethodHook(){
                     protected void beforeHookedMethod(MethodHookParam p){
-                        try{View view=(View)p.thisObject;if(h.enabled&&h.ready&&h.visualSafe()&&h.sameRoot(view)){
+                        try{View view=(View)p.thisObject;if(h.enabled&&h.ready&&h.rippleSafe()&&h.sameRoot(view)){
                             Canvas canvas=(Canvas)p.args[0];p.setObjectExtra("openalive.ripple.canvas",canvas.save());canvas.clipRect(0,0,0,0);
                         }}catch(Exception ignored){}
                     }
@@ -343,18 +343,28 @@ public final class AospSleepHandoff {
             return showing.getBoolean(guard)&&stateShowing.getBoolean(snapshot)
                 &&!going.getBoolean(guard)&&!fading.getBoolean(guard)&&!stateGoing.getBoolean(snapshot);
         }
+        boolean leavingKeyguard(Object owner)throws ReflectiveOperationException {
+            Object guard=keyguard.get(owner),snapshot=state.get(owner);
+            return going.getBoolean(guard)||fading.getBoolean(guard)||stateGoing.getBoolean(snapshot);
+        }
+        // Only AuthRippleView may retain decorative clipping through authenticated keyguard exit.
+        // Window/reveal/clock ownership still ends immediately; the existing wake deadline is unchanged.
+        boolean rippleSafe()throws ReflectiveOperationException {return waking?safe(true,false,false,true):visualSafe();}
         boolean visualSafe()throws ReflectiveOperationException {return safe(waking,false);}
         boolean safe()throws ReflectiveOperationException {return !waking&&safe(false);}
         boolean safe(boolean awake)throws ReflectiveOperationException {return safe(awake,!awake);}
         boolean safe(boolean awake,boolean requireShowing)throws ReflectiveOperationException {return safe(awake,requireShowing,false);}
         boolean safe(boolean awake,boolean requireShowing,boolean allowOcclusionWait)throws ReflectiveOperationException {
+            return safe(awake,requireShowing,allowOcclusionWait,false);
+        }
+        boolean safe(boolean awake,boolean requireShowing,boolean allowOcclusionWait,boolean decoration)throws ReflectiveOperationException {
             if(Looper.myLooper()!=Looper.getMainLooper())return false;
             Object owner=window.get();View view=view();
             if(!enabled||!active||SystemClock.uptimeMillis()>=expires||owner==null||view==null||!view.isAttachedToWindow())return false;
             Display display=view.getDisplay();
             if(display==null||display.getDisplayId()!=Display.DEFAULT_DISPLAY||(display.getState()!=Display.STATE_ON&&display.getState()!=Display.STATE_DOZE))return false;
             // Check at draw time too; display callbacks can arrive after the first rotated UI frame.
-            if(awake&&(!AospRotationHandoff.wakeStable(rotation,width,height,display.getRotation(),view.getWidth(),view.getHeight())||!wakeOnKeyguard(owner)))return false;
+            if(awake&&(!AospRotationHandoff.wakeStable(rotation,width,height,display.getRotation(),view.getWidth(),view.getHeight())||!decoration&&!wakeOnKeyguard(owner)))return false;
             PowerManager power=view.getContext().getSystemService(PowerManager.class);
             if(power==null||power.isInteractive()!=awake||awake&&display.getState()!=Display.STATE_ON)return false;
             Object now=selection.token(repo(owner));
@@ -385,7 +395,7 @@ public final class AospSleepHandoff {
             if(!enabled||active)return;
             try{
                 Object owner=window.get();View view=view();if(owner==null||view==null||view.getDisplay()==null||view.getDisplay().getDisplayId()!=0)return;
-                if(awake&&!wakeOnKeyguard(owner))return;
+                if(awake&&!wakeOnKeyguard(owner)&&!leavingKeyguard(owner))return;
                 Object repo=repo(owner);Object token=selection.token(repo);int expected=selection.uid(repo);
                 if(token==null||expected<0||expected/100000!=android.os.Process.myUid()/100000)return;
                 identity=token;uid=expected;nonce=UUID.randomUUID().toString();expires=SystemClock.uptimeMillis()+(awake?WAKE_MS:MAX_MS);active=true;ready=false;resent=false;waking=awake;contentDone=false;
@@ -421,7 +431,7 @@ public final class AospSleepHandoff {
         }
         void beforeLayout(Object owner)throws ReflectiveOperationException {
             if(restoring||!active||owner!=window.get())return;
-            if(waking){if(ready&&!visualSafe())cancelLater("wake-state");return;}
+            if(waking){if(ready&&!visualSafe()&&!rippleSafe())cancelLater("wake-state");return;}
             // From the sleep signal on, request the wallpaper before keyguard reports showing: otherwise the
             // shade window comes up ~30-50ms before the wallpaper and that gap is a black frame.
             if(safe(false,false)){
@@ -455,8 +465,7 @@ public final class AospSleepHandoff {
                     contentDone=true;
                     if(waking){
                         View reveal=scrim.get();
-                        if(reveal!=null&&sameRoot(reveal)&&revealAmount.getFloat(reveal)>=1f)cancel("wake-finished");
-                        else if(reveal!=null)reveal.invalidate();
+                        if(reveal!=null)reveal.invalidate();
                         return;
                     }
                     contentRefresh.run();log.accept("ALIVE_HANDOFF_FINISHED waking=false ep="+episode());return;
@@ -498,7 +507,7 @@ public final class AospSleepHandoff {
                 if(!active||!Objects.equals(nonce,pending))return;
                 if("state".equals(reason)||"wake-state".equals(reason))try{
                     // The queued cancellation may outlive the layout state which requested it.
-                    if(visualSafe()){refresh();return;}
+                    if(visualSafe()||waking&&ready&&rippleSafe()){refresh();return;}
                     if(waitForRotation())return;
                     Object owner=window.get(),guard=owner==null?null:keyguard.get(owner),snapshot=owner==null?null:state.get(owner);
                     if(guard!=null&&snapshot!=null){View v=view();Display d=v==null?null:v.getDisplay();PowerManager power=v==null?null:v.getContext().getSystemService(PowerManager.class);log.accept("ALIVE_HANDOFF_STATE display="+(d==null?-1:d.getState())+" attached="+(v!=null&&v.isAttachedToWindow())+" interactive="+(power!=null&&power.isInteractive())+" base="+safe(false,false,true)+" occluded="+occluded.getBoolean(guard)+"/"+stateOccluded.getBoolean(snapshot)+" bouncer="+(bouncer!=null&&bouncer.getBoolean(guard))+"/"+stateBouncer.getBoolean(snapshot)+" departing="+going.getBoolean(guard)+"/"+fading.getBoolean(guard)+"/"+stateGoing.getBoolean(snapshot)+" ep="+episode());}

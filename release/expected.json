@@ -1,9 +1,9 @@
 {
   "version": "0.4.44",
   "files": {
-    "OpenAlive-0.4.44-arm64-v8a.apk": "ca15d49096812c38579e91b5de8734fa3ed45a37b418d6eb9a973040f7358740",
-    "SHA256SUMS": "e9c50d644c31de12509e713fff60a05aec67416d08dc584688e4e8e07c524d78",
-    "MD5SUMS": "a10fb504c420e3577e66ee48b03a68a305397a204fa88b8afce85abe183954ad",
-    "build-report.json": "5c426a4ae114ac7e9ec1b692349f32fc0f6883dd18fceadc17de8792bbaa02c2"
+    "OpenAlive-0.4.44-arm64-v8a.apk": "bd3809ffd41fc3d2040377a3d7576723de8a0f53f607c246e3ac47c7adc4c063",
+    "SHA256SUMS": "2c5e4c3d1c87a3a1676824e4085b66232f8b4ce3bbb1baa5b4c34bb8bfb4cef4",
+    "MD5SUMS": "739f74fb4a6593d5ae640b3baa0be9941b00334db38ff42f10743d33cd6ae04e",
+    "build-report.json": "687adf23e302f46a4fc5524f9d97813fa689e6078ab9a0d3949a9531cdfc3685"
   }
 }
