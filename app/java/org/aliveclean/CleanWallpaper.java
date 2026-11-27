@@ -196,6 +196,9 @@ public final class CleanWallpaper extends WallpaperService {
                 renderer.outputAvailable(true);readOfficialRegion();refreshVisibility();
             });
         }
+        @Override public void onSurfaceRedrawNeeded(SurfaceHolder holder){
+            if(portrait!=null){long start=android.os.SystemClock.uptimeMillis();boolean drawn=portrait.redraw(120);if(handoff!=null)android.util.Log.i("AliveClean","ALIVE_REDRAW submitted="+drawn+" waitMs="+(android.os.SystemClock.uptimeMillis()-start)+" display="+engineDisplayId());}
+        }
         private void refreshVisibility(){
             android.view.Display display=engineDisplay();
             int state=display==null?android.view.Display.STATE_UNKNOWN:display.getState();

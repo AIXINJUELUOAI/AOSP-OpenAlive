@@ -103,8 +103,16 @@ final class PortraitSurface implements AutoCloseable {
     }
     private static int shader(int kind,String source){int shader=GLES30.glCreateShader(kind);GLES30.glShaderSource(shader,source);GLES30.glCompileShader(shader);int[] ok=new int[1];GLES30.glGetShaderiv(shader,GLES30.GL_COMPILE_STATUS,ok,0);if(ok[0]==0)throw new IllegalStateException(GLES30.glGetShaderInfoLog(shader));return shader;}
     private void current(EGLSurface surface){if(!EGL14.eglMakeCurrent(display,surface,surface,context))throw new IllegalStateException("Portrait current");}
-    private void draw(){
-        if(closed||!visible||!frame||window==EGL14.EGL_NO_SURFACE)return;
+    boolean redraw(long timeoutMs){
+        java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean submitted=new java.util.concurrent.atomic.AtomicBoolean();
+        if(!handler.post(()->{try{submitted.set(draw(true));}finally{done.countDown();}}))return false;
+        try{return done.await(timeoutMs,java.util.concurrent.TimeUnit.MILLISECONDS)&&submitted.get();}
+        catch(InterruptedException interrupted){Thread.currentThread().interrupt();return false;}
+    }
+    private void draw(){draw(false);}
+    private boolean draw(boolean forced){
+        if(closed||!forced&&!visible||!frame||window==EGL14.EGL_NO_SURFACE)return false;
         try{
             boolean moving=sample();current(window);GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER,0);GLES30.glViewport(0,0,outWidth,outHeight);
             GLES30.glDisable(GLES30.GL_BLEND);GLES30.glDisable(GLES30.GL_DEPTH_TEST);GLES30.glDisable(GLES30.GL_SCISSOR_TEST);GLES30.glDisable(GLES30.GL_CULL_FACE);GLES30.glColorMask(true,true,true,true);
@@ -112,8 +120,8 @@ final class PortraitSurface implements AutoCloseable {
             GLES30.glUniformMatrix4fv(matrixAt,1,false,transform,0);GLES30.glUniform1i(rotationAt,rotation);GLES30.glUniform2f(offsetAt,offsetX,offsetY);GLES30.glUniform2f(scaleAt,PortraitGeometry.scaleX(outWidth,outHeight,width,height,rotation),PortraitGeometry.scaleY(outWidth,outHeight,width,height,rotation));GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP,0,4);
             if(!EGL14.eglSwapBuffers(display,window))throw new IllegalStateException("Portrait swap");
             presented=timestamp;for(Iterator<Pending> it=waiting.iterator();it.hasNext();){Pending p=it.next();if(p.stamp<=presented){it.remove();p.done.run();}}
-            if(moving)queue();
-        }catch(Exception failure){android.util.Log.w("AliveClean","Portrait output",failure);dropWindow();waiting.clear();fail();}
+            if(moving&&visible)queue();return true;
+        }catch(Exception failure){android.util.Log.w("AliveClean","Portrait output",failure);dropWindow();waiting.clear();fail();return false;}
     }
     private void fail(){if(!errorSent){errorSent=true;Consumer<Input> callback=outputReady;if(callback!=null)main.post(()->{if(!closed)callback.accept(null);});}}
     private void dropWindow(){handler.removeCallbacks(tick);drawQueued=false;if(window!=EGL14.EGL_NO_SURFACE){EGLSurface old=window;window=EGL14.EGL_NO_SURFACE;EGL14.eglMakeCurrent(display,keep,keep,context);EGL14.eglDestroySurface(display,old);}}

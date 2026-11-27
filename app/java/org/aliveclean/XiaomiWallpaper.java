@@ -147,6 +147,7 @@ public class XiaomiWallpaper extends WallpaperService implements DisplayManager.
                 if(first||owner!=this){boolean same=owner==this;select();if(same)attach();}else refresh();
             });
         }
+        @Override public void onSurfaceRedrawNeeded(SurfaceHolder h){if(portrait!=null)portrait.redraw(120);}
         @Override public void onSurfaceDestroyed(SurfaceHolder h){generation++;if(portrait!=null){surface=false;portrait.detach();refresh();super.onSurfaceDestroyed(h);return;}surface=false;if(owner==this&&player!=null)try{player.surfaceDestroyed();}catch(Exception e){failure(e);}select();super.onSurfaceDestroyed(h);}
         @Override public void onVisibilityChanged(boolean value){visible=value;select();updateMode(false);refresh();}
         @Override public void onOffsetsChanged(float x,float y,float xs,float ys,int xp,int yp){float value=((int)(Math.max(0,Math.min(1,x))*1000f))/10f;if(offset==value)return;offset=value;if(owner==this)queueOffset(this,value);}

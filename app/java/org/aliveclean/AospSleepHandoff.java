@@ -157,6 +157,23 @@ public final class AospSleepHandoff {
             public void onLowMemory(){}
         };
         int rotation,width,height;
+        final AospRotationHandoff rotationHandoff=new AospRotationHandoff();
+        boolean rotationWaiting;
+        final Runnable rotationRetry=this::retryRotation;
+        void retryRotation(){
+            if(!active||!rotationWaiting)return;
+            try{if(visualSafe()){
+                rotationWaiting=false;log.accept("ALIVE_HANDOFF_ROTATION_RESUME ep="+episode());refresh();
+            }else if(!waitForRotation())cancel("rotation-state");}
+            catch(ReflectiveOperationException|RuntimeException unknown){cancel("rotation-unknown");}
+        }
+        boolean waitForRotation()throws ReflectiveOperationException {
+            View value=view();Display d=value==null?null:value.getDisplay();
+            if(d!=null&&d.getDisplayId()==0){int next=d.getRotation();rotationHandoff.changed(rotation,next,SystemClock.uptimeMillis());rotation=next;}
+            if(!rotationHandoff.canWait(SystemClock.uptimeMillis(),waking,safe(false,false,true)))return false;
+            if(!rotationWaiting)log.accept("ALIVE_HANDOFF_ROTATION_WAIT ep="+episode());
+            rotationWaiting=true;main.removeCallbacks(rotationRetry);main.postDelayed(rotationRetry,16);return true;
+        }
         final DisplayManager.DisplayListener displayListener=new DisplayManager.DisplayListener(){
             public void onDisplayAdded(int id){}
             public void onDisplayRemoved(int id){if(id==Display.DEFAULT_DISPLAY)cancel("display-removed");}
@@ -173,7 +190,7 @@ public final class AospSleepHandoff {
             if(!active)return;
             try{View value=view();Display d=value==null?null:value.getDisplay();
                 if(d==null||d.getDisplayId()!=0||!PortraitGeometry.sameDisplay(width,height,value.getWidth(),value.getHeight())){cancel("display-size");return;}
-                rotation=d.getRotation();width=value.getWidth();height=value.getHeight();
+                rotationHandoff.changed(rotation,d.getRotation(),SystemClock.uptimeMillis());rotation=d.getRotation();width=value.getWidth();height=value.getHeight();
             }catch(ReflectiveOperationException|RuntimeException unknown){cancel("display-unknown");}
         }
         boolean layoutPending;int layoutOriginal;
@@ -323,7 +340,8 @@ public final class AospSleepHandoff {
         boolean visualSafe()throws ReflectiveOperationException {return safe(waking,false);}
         boolean safe()throws ReflectiveOperationException {return !waking&&safe(false);}
         boolean safe(boolean awake)throws ReflectiveOperationException {return safe(awake,!awake);}
-        boolean safe(boolean awake,boolean requireShowing)throws ReflectiveOperationException {
+        boolean safe(boolean awake,boolean requireShowing)throws ReflectiveOperationException {return safe(awake,requireShowing,false);}
+        boolean safe(boolean awake,boolean requireShowing,boolean allowOcclusionWait)throws ReflectiveOperationException {
             if(Looper.myLooper()!=Looper.getMainLooper())return false;
             Object owner=window.get();View view=view();
             if(!enabled||!active||SystemClock.uptimeMillis()>=expires||owner==null||view==null||!view.isAttachedToWindow())return false;
@@ -334,7 +352,7 @@ public final class AospSleepHandoff {
             Object now=selection.token(repo(owner));
             if(!(identity instanceof AospSystemUi.MatchToken)||!(now instanceof AospSystemUi.MatchToken)||!((AospSystemUi.MatchToken)identity).same((AospSystemUi.MatchToken)now))return false;
             Object guard=keyguard.get(owner),snapshot=state.get(owner);
-            if(occluded.getBoolean(guard)||stateOccluded.getBoolean(snapshot)||bouncer!=null&&bouncer.getBoolean(guard)||stateBouncer.getBoolean(snapshot))return false;
+            if((!allowOcclusionWait&&(occluded.getBoolean(guard)||stateOccluded.getBoolean(snapshot)))||bouncer!=null&&bouncer.getBoolean(guard)||stateBouncer.getBoolean(snapshot))return false;
             // Wake clips only a decorative reveal, never keyguard/input. Actual authenticated going/fading remains native.
             if(!awake&&(going.getBoolean(guard)||fading.getBoolean(guard)||stateGoing.getBoolean(snapshot)))return false;
             return !requireShowing||showing.getBoolean(guard)&&stateShowing.getBoolean(snapshot);
@@ -467,12 +485,22 @@ public final class AospSleepHandoff {
         }
         void cancelLater(String reason){
             String pending=nonce;
-            main.post(()->{if(active&&Objects.equals(nonce,pending))cancel(reason);});
+            main.post(()->{
+                if(!active||!Objects.equals(nonce,pending))return;
+                if("state".equals(reason)||"wake-state".equals(reason))try{
+                    // The queued cancellation may outlive the layout state which requested it.
+                    if(visualSafe()){refresh();return;}
+                    if(waitForRotation())return;
+                    Object owner=window.get(),guard=owner==null?null:keyguard.get(owner),snapshot=owner==null?null:state.get(owner);
+                    if(guard!=null&&snapshot!=null){View v=view();Display d=v==null?null:v.getDisplay();PowerManager power=v==null?null:v.getContext().getSystemService(PowerManager.class);log.accept("ALIVE_HANDOFF_STATE display="+(d==null?-1:d.getState())+" attached="+(v!=null&&v.isAttachedToWindow())+" interactive="+(power!=null&&power.isInteractive())+" base="+safe(false,false,true)+" occluded="+occluded.getBoolean(guard)+"/"+stateOccluded.getBoolean(snapshot)+" bouncer="+(bouncer!=null&&bouncer.getBoolean(guard))+"/"+stateBouncer.getBoolean(snapshot)+" departing="+going.getBoolean(guard)+"/"+fading.getBoolean(guard)+"/"+stateGoing.getBoolean(snapshot)+" ep="+episode());}
+                }catch(ReflectiveOperationException|RuntimeException ignored){}
+                cancel(reason);
+            });
         }
         void cancel(String reason){
             if(Looper.myLooper()!=Looper.getMainLooper()){main.post(()->cancel(reason));return;}
             String ended=episode();traceId=null;
-            boolean was=active;active=false;ready=false;visual=false;main.removeCallbacks(timeout);
+            boolean was=active;active=false;ready=false;visual=false;main.removeCallbacks(timeout);main.removeCallbacks(rotationRetry);rotationWaiting=false;rotationHandoff.clear();
             main.removeCallbacks(contentRelease);contentLatched=false;contentUntil=0;inherited=false;
             if(displays!=null){displays.unregisterDisplayListener(displayListener);displays=null;}
             if(observedContext!=null){

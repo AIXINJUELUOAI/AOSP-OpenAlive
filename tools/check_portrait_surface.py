@@ -56,19 +56,19 @@ public class PortraitSurfaceTest {
  public static void main(String[] args){
   PortraitSurface relay=new PortraitSurface(1000,2000);Surface actual=new Surface();
   relay.attach(actual,2000,1000,1,input->{check(input!=null);if(first==null)first=input;last=input;});
-  check(first.width==1000&&first.height==2000);check(EGL14.swaps==0);SurfaceTexture texture=SurfaceTexture.latest;check(texture.width==1000&&texture.height==2000);
+  check(first.width==1000&&first.height==2000);check(EGL14.swaps==0);check(!relay.redraw(120));SurfaceTexture texture=SurfaceTexture.latest;check(texture.width==1000&&texture.height==2000);
   relay.afterFrame(1,()->acks++);check(acks==0);texture.fire(1);check(acks==1);check(EGL14.swaps==1);check(GLES30.rotation==1);check(GLES30.viewportW==2000&&GLES30.viewportH==1000);
   relay.afterFrame(1,()->acks++);check(acks==2);relay.afterFrame(3,()->acks++);texture.fire(2);check(acks==2);texture.fire(3);check(acks==3);
   relay.rotation(0);texture.fire(4);check(GLES30.rotation==1); // Rotation notice precedes the new Surface dimensions.
   int contexts=EGL14.contexts;relay.detach();int swaps=EGL14.swaps;texture.fire(4);check(EGL14.swaps==swaps);relay.afterFrame(4,()->acks++);check(acks==3);
   relay.attach(new Surface(),1000,2000,0,input->{last=input;});check(last.surface==first.surface);check(EGL14.contexts==contexts);check(GLES30.rotation==0);check(GLES30.viewportW==1000&&GLES30.viewportH==2000);check(acks==4);
-  relay.visible(false);swaps=EGL14.swaps;texture.fire(5);relay.offset(.003f,.05f);check(EGL14.swaps==swaps);
+  relay.visible(false);swaps=EGL14.swaps;texture.fire(5);relay.offset(.003f,.05f);check(EGL14.swaps==swaps);check(relay.redraw(120));check(EGL14.swaps==swaps+1); // Redraw must reach the new Surface even before visibility resumes.
   relay.visible(true);texture.fire(6);check(EGL14.swaps>swaps);relay.rotation(3);texture.fire(7);check(GLES30.rotation==0);relay.attach(new Surface(),2000,1000,3,input->{last=input;});check(last.surface==first.surface);check(GLES30.rotation==3);check(SurfaceTexture.latest==texture);
   SurfaceHolder holder=PortraitSurface.holder(new SurfaceHolder(){public Surface getSurface(){return actual;}public Rect getSurfaceFrame(){return new Rect(0,0,2000,1000);}},first);
   check(holder.getSurface()==first.surface);check(holder.getSurfaceFrame().width()==1000&&holder.getSurfaceFrame().height()==2000);
   EGL14.failNextSwap=true;relay.attach(new Surface(),1000,2000,0,input->{if(input==null)failures++;});check(failures==1);
   relay.afterFrame(8,()->acks++);texture.fire(8);check(acks==4);
-  relay.close();check(!first.surface.isValid());swaps=EGL14.swaps;texture.fire(9);check(EGL14.swaps==swaps);
+  relay.close();check(!relay.redraw(120));check(!first.surface.isValid());swaps=EGL14.swaps;texture.fire(9);check(EGL14.swaps==swaps);
   PortraitSurface broken=new PortraitSurface(1000,2000);EGL14.failNextWindow=true;broken.attach(new Surface(),1000,2000,0,input->{check(input==null);failures++;});check(failures==2);broken.close();
   PortraitSurface lost=new PortraitSurface(1000,2000);lost.attach(new Surface(),1000,2000,0,input->{if(input==null)failures++;else last=input;});EGL14.failCurrent=true;SurfaceTexture.latest.fire(10);check(failures==3);lost.close();check(!last.surface.isValid());EGL14.failCurrent=false;
   System.out.println("PORTRAIT_SURFACE_LIFECYCLE_OK checks="+checks);
