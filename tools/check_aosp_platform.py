@@ -167,6 +167,7 @@ public class AospDozeBlurTest {
 }""",
 'com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java':'package com.android.systemui.statusbar.notification.stack;public class NotificationStackScrollLayout extends android.view.View {}',
 'com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayoutController.java':'package com.android.systemui.statusbar.notification.stack;public class NotificationStackScrollLayoutController {public NotificationStackScrollLayout mView;public void updateAlpha(){}}',
+'com/android/systemui/keyguard/ui/view/KeyguardRootView.java':'package com.android.systemui.keyguard.ui.view;public class KeyguardRootView extends android.view.ViewGroup {}',
 'org/aliveclean/AospVisualContentTest.java':"""package org.aliveclean;
 import android.view.*;import android.graphics.Canvas;import android.os.SystemClock;import de.robv.android.xposed.*;import java.lang.reflect.*;import java.util.*;import com.android.keyguard.ClockEventController;import com.android.systemui.plugins.keyguard.ui.clocks.*;import com.android.systemui.statusbar.notification.stack.*;
 public class AospVisualContentTest {
@@ -201,6 +202,21 @@ public class AospVisualContentTest {
   small.display.id=1;c=begin(small);check(!c.clipped);end(c,false);small.display.id=0;
   invalidations=small.invalidated;wake[0]=false;refresh.run();check(small.invalidated>invalidations);
   c=begin(small);check(!c.clipped&&c.alpha==255);end(c,false);check(small.alpha==.7f);
+  com.android.systemui.keyguard.ui.view.KeyguardRootView group=new com.android.systemui.keyguard.ui.view.KeyguardRootView();group.parent=parent;
+  c=begin(group);check(!c.clipped&&c.alpha==255);end(c,false);
+  int groupInvalid=group.invalidated;wake[0]=true;refresh.run();check(group.invalidated>groupInvalid);
+  // An empty canvas clip encloses the complete native root, including arbitrary present/future children.
+  c=begin(group);check(c.clipped);end(c,false);check(group.alpha==.7f);
+  c=begin(group);check(c.clipped);end(c,true);
+  ViewGroup normalShade=new ViewGroup();normalShade.parent=parent;c=begin(normalShade);check(!c.clipped);end(c,false);
+  c=begin(stack.mView);check(!c.clipped);end(c,false); // A notification shade outside keyguard is unchanged.
+  group.display.id=1;c=begin(group);check(!c.clipped);end(c,false);group.display.id=0;
+  group.attached=false;c=begin(group);check(!c.clipped);end(c,false);group.attached=true;
+  group.parent=new ViewGroup();c=begin(group);check(!c.clipped);end(c,false);group.parent=parent;
+  groupInvalid=group.invalidated;wake[0]=false;refresh.run();check(group.invalidated>groupInvalid);
+  c=begin(group);check(!c.clipped&&c.alpha==255);end(c,false);
+  episode[0]="sleep-again";refresh.run();c=begin(group);check(!c.clipped&&c.alpha==255);end(c,false);
+  c=begin(small);check(c.clipped);end(c,false);episode[0]=null;refresh.run();
   System.out.println("AOSP_VISUAL_CONTENT_OK checks="+checks);
  }
 }"""
