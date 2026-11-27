@@ -1,6 +1,6 @@
 # AOSP OpenAlive
 
-基于 [Maga-King/OpenAlive](https://github.com/Maga-King/OpenAlive) 的独立适配项目，将 Alive 壁纸接入 Android 17 类原生系统。当前正式版本为 **0.4.44**，应用 ID 为 `org.aliveclean`。
+基于 [Maga-King/OpenAlive](https://github.com/Maga-King/OpenAlive) 的独立适配项目，将 Alive 壁纸接入 Android 17 类原生系统。当前发布版本为 **0.4.43-preview**（与参考项目 versionName 一致，独立 versionCode 为 **74**），应用 ID 为 `org.aliveclean`。
 
 保留魅族照片／留光、动态壁纸（含“白”）、Vivo Alive 和六款小米超级壁纸。AOSP 接入沿用系统息屏与锁屏时钟，不额外绘制时钟。CleanWallpaper 共用亮灭屏交接、竖屏渲染输出和横竖屏切换恢复；息屏主体保留各场景默认水平位置，只跟随系统时钟的垂直位移，中心限制在屏高 35%–65%，不新增移动定时器。
 

@@ -80,10 +80,8 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$tag" ]]; then
             echo 'Tag does not match the APK version'; exit 1
           fi
-          release_flags=()
-          if [[ "$version" == *-* ]]; then release_flags+=(--prerelease); fi
           gh release create "$tag" dist/*.apk dist/SHA256SUMS dist/MD5SUMS dist/build-report.json \
-            --target "$GITHUB_SHA" --title "OpenAlive $version" "${release_flags[@]}" --notes-file docs/release-notes.md
+            --target "$GITHUB_SHA" --title "OpenAlive $version" --notes-file docs/release-notes.md
       - name: Remove signing key
         if: always()
         run: |
