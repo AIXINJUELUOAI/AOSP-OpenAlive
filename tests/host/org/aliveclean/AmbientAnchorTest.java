@@ -6,7 +6,7 @@ public final class AmbientAnchorTest {
  public static void main(String[] args){
   AmbientAnchor anchor=new AmbientAnchor();close(anchor.centerY(),.45f);
   check(anchor.update(rect(500,300),0,1000,2000));close(anchor.centerY(),.45f);
-  check(anchor.update(rect(503,308),0,1000,2000));close(anchor.sceneX(),.003f);close(anchor.centerY(),.454f);
+  check(anchor.update(rect(503,308),0,1000,2000));close(anchor.sceneX(),0);close(anchor.centerY(),.454f);
   check(!anchor.update(rect(600,900),1,1000,2000));close(anchor.centerY(),.454f);
   check(!anchor.update(rect(600,900),0,2000,1000));close(anchor.centerY(),.454f);
   for(int y=40;y<1960;y++){check(anchor.update(rect(500,y),0,1000,2000));check(anchor.centerY()>=.35f&&anchor.centerY()<=.65f);close(anchor.sceneY(),.5f-anchor.centerY());}
@@ -28,6 +28,10 @@ public final class AmbientAnchorTest {
    float sx=PortraitGeometry.scaleX(w*2,h,1000,2000,rotation),sy=PortraitGeometry.scaleY(w*2,h,1000,2000,rotation);
    close(w*2f/(sx*w),h/(sy*h));
   }
+  AmbientAnchor horizontal=new AmbientAnchor();horizontal.update(rect(500,300),0,1000,2000);
+  horizontal.update(rect(100,308),0,1000,2000);close(horizontal.sceneX(),0);
+  horizontal.update(AodRegion.create(0,1000,2000,50,268,250,348),0,1000,2000);close(horizontal.sceneX(),0);close(horizontal.centerY(),.454f);
+  horizontal.update(AodRegion.create(0,1000,2000,53,268,253,348),0,1000,2000);close(horizontal.sceneX(),0);
   System.out.println("AMBIENT_ANCHOR_PORTRAIT_OK checks="+checks);
  }
 }

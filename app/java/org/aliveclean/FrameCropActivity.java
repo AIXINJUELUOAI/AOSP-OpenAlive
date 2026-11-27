@@ -31,8 +31,8 @@ public final class FrameCropActivity extends Activity {
             Bitmap decoded=null;
             try{
                 decoded=ImageDecoder.decodeBitmap(ImageDecoder.createSource(new File(getFilesDir(),source)),(decoder,info,input)->{
-                    int w=info.getSize().getWidth(),h=info.getSize().getHeight();float scale=Math.min(1,2048f/Math.max(w,h));
-                    decoder.setTargetSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    int[] size=PhotoDecode.fit(info.getSize().getWidth(),info.getSize().getHeight(),PhotoDecode.MAX_EDGE);
+                    decoder.setTargetSize(size[0],size[1]);decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
                 });
                 decoded.setDensity(Bitmap.DENSITY_NONE);Bitmap ready=decoded;
                 runOnUiThread(()->{if(isDestroyed()||isFinishing()){ready.recycle();return;}bitmap=ready;try{setup();}catch(Exception e){fail(e);}});

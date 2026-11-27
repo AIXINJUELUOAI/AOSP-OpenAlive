@@ -26,7 +26,7 @@ final class AospDozeBlur {
                 try{AospAmbientAccess.deoptimize(depth.getDeclaredMethod("updateWakeBlurRadius",float.class));}catch(NoSuchMethodException ignored){}
                 hooks.add(AospAmbientAccess.hook(getter,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam p){
                     if(p.hasThrowable()||!enabled[0])return;
-                    try{if(ambient.getBoolean(p.thisObject)&&amount.getFloat(p.thisObject)>0&&access.token(repository.get(wallpapers.get(p.thisObject)))!=null)p.setResult(0f);}catch(Exception ignored){}
+                    try{if(ambient.getBoolean(p.thisObject)&&amount.getFloat(p.thisObject)>0&&access.ambientToken(repository.get(wallpapers.get(p.thisObject)))!=null)p.setResult(0f);}catch(Exception ignored){}
                 }}));
             }else{
                 if(setter.getReturnType()!=void.class)throw new NoSuchMethodException("doze blur setter ABI");
@@ -41,7 +41,7 @@ final class AospDozeBlur {
                 hooks.add(AospAmbientAccess.hook(emit,scope(producing,collectorOwner,id)));
                 hooks.add(AospAmbientAccess.hook(setter,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){
                     if(!enabled[0]||producing.get()!=p.thisObject)return;
-                    try{if(ambient.getBoolean(p.thisObject)&&amount.getFloat(p.thisObject)>0&&access.token(repository.get(wallpapers.get(p.thisObject)))!=null){p.setObjectExtra("radius",p.args[0]);p.args[0]=0f;}}catch(Exception ignored){}
+                    try{if(ambient.getBoolean(p.thisObject)&&amount.getFloat(p.thisObject)>0&&access.ambientToken(repository.get(wallpapers.get(p.thisObject)))!=null){p.setObjectExtra("radius",p.args[0]);p.args[0]=0f;}}catch(Exception ignored){}
                 }protected void afterHookedMethod(MethodHookParam p){Object old=p.getObjectExtra("radius");if(old!=null)p.args[0]=old;}}));
             }
             enabled[0]=true;log.accept("OpenAlive AOSP doze blur installed");

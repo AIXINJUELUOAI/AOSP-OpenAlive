@@ -1,5 +1,6 @@
 package org.aliveclean;
 
+import android.app.WallpaperColors;
 import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.opengl.*;
@@ -28,6 +29,21 @@ final class PortraitSurface implements AutoCloseable {
     private boolean frame,drawQueued,visible=true;
     private volatile boolean closed;
     private long timestamp,presented;
+    private long paletteRevision=Long.MIN_VALUE,paletteAfter,paletteAt;
+    private Consumer<WallpaperColors> paletteCallback;
+    private final Runnable paletteTask=this::capturePalette;
+    void colors(long revision,Consumer<WallpaperColors> callback){handler.post(()->{
+        if(closed||paletteRevision==revision)return;
+        paletteRevision=revision;paletteAfter=System.nanoTime();paletteAt=SystemClock.uptimeMillis()+1800;paletteCallback=callback;handler.removeCallbacks(paletteTask);
+        handler.postDelayed(paletteTask,1800);
+    });}
+    private void capturePalette(){
+        if(closed||paletteCallback==null||scene!=2||!frame||timestamp<paletteAfter)return;
+        long delay=paletteAt-SystemClock.uptimeMillis();if(delay>0){handler.removeCallbacks(paletteTask);handler.postDelayed(paletteTask,delay);return;}
+        try{current(keep);WallpaperColors colors=FramePalette.capture(width,height,wide&&VivoColorSpace.supportsDisplayP3(display),(w,h)->paint(w,h,0,0,0,1,1));
+            Consumer<WallpaperColors> callback=paletteCallback;paletteCallback=null;callback.accept(colors);
+        }catch(Exception failure){android.util.Log.w("AliveClean","Wallpaper palette capture",failure);paletteCallback=null;}
+    }
     private int scene=1;
     private float anchorX,anchorY,offsetX,offsetY,fromX,fromY,targetX,targetY;
     private long offsetStart;
@@ -62,7 +78,7 @@ final class PortraitSurface implements AutoCloseable {
         else {if(waiting.size()>16)waiting.remove(0);waiting.add(new Pending(stamp,done));}
     });}
     void offset(float x,float y){handler.post(()->{anchorX=x;anchorY=y;retarget(false);});}
-    void scene(int next,boolean animate){handler.post(()->{if(scene==next)return;scene=next;retarget(animate);});}
+    void scene(int next,boolean animate){handler.post(()->{if(scene==next)return;scene=next;retarget(animate);if(next==2){paletteAt=Math.max(paletteAt,SystemClock.uptimeMillis()+1800);handler.removeCallbacks(paletteTask);handler.postDelayed(paletteTask,1800);}});}
     private void retarget(boolean animate){
         float x=scene==0?anchorX:0,y=scene==0?anchorY:0;
         if(x==targetX&&y==targetY)return;
@@ -98,7 +114,7 @@ final class PortraitSurface implements AutoCloseable {
         GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES30.GL_TEXTURE_MIN_FILTER,GLES30.GL_LINEAR);GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES30.GL_TEXTURE_MAG_FILTER,GLES30.GL_LINEAR);
         GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES30.GL_TEXTURE_WRAP_S,GLES30.GL_CLAMP_TO_EDGE);GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES30.GL_TEXTURE_WRAP_T,GLES30.GL_CLAMP_TO_EDGE);
         texture=new SurfaceTexture(oes);texture.setDefaultBufferSize(width,height);
-        texture.setOnFrameAvailableListener(t->{if(closed)return;try{current(keep);t.updateTexImage();t.getTransformMatrix(transform);timestamp=t.getTimestamp();frame=true;draw();}catch(Exception failure){android.util.Log.w("AliveClean","Portrait input",failure);fail();}},handler);
+        texture.setOnFrameAvailableListener(t->{if(closed)return;try{current(keep);t.updateTexImage();t.getTransformMatrix(transform);timestamp=t.getTimestamp();frame=true;capturePalette();draw();}catch(Exception failure){android.util.Log.w("AliveClean","Portrait input",failure);fail();}},handler);
         input=new Surface(texture);
     }
     private static int shader(int kind,String source){int shader=GLES30.glCreateShader(kind);GLES30.glShaderSource(shader,source);GLES30.glCompileShader(shader);int[] ok=new int[1];GLES30.glGetShaderiv(shader,GLES30.GL_COMPILE_STATUS,ok,0);if(ok[0]==0)throw new IllegalStateException(GLES30.glGetShaderInfoLog(shader));return shader;}
@@ -114,14 +130,18 @@ final class PortraitSurface implements AutoCloseable {
     private boolean draw(boolean forced){
         if(closed||!forced&&!visible||!frame||window==EGL14.EGL_NO_SURFACE)return false;
         try{
-            boolean moving=sample();current(window);GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER,0);GLES30.glViewport(0,0,outWidth,outHeight);
-            GLES30.glDisable(GLES30.GL_BLEND);GLES30.glDisable(GLES30.GL_DEPTH_TEST);GLES30.glDisable(GLES30.GL_SCISSOR_TEST);GLES30.glDisable(GLES30.GL_CULL_FACE);GLES30.glColorMask(true,true,true,true);
-            GLES30.glUseProgram(program);GLES30.glBindVertexArray(vao);GLES30.glActiveTexture(GLES30.GL_TEXTURE0);GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,oes);
-            GLES30.glUniformMatrix4fv(matrixAt,1,false,transform,0);GLES30.glUniform1i(rotationAt,rotation);GLES30.glUniform2f(offsetAt,offsetX,offsetY);GLES30.glUniform2f(scaleAt,PortraitGeometry.scaleX(outWidth,outHeight,width,height,rotation),PortraitGeometry.scaleY(outWidth,outHeight,width,height,rotation));GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP,0,4);
+            boolean moving=sample();current(window);GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER,0);
+            paint(outWidth,outHeight,rotation,offsetX,offsetY,PortraitGeometry.scaleX(outWidth,outHeight,width,height,rotation),PortraitGeometry.scaleY(outWidth,outHeight,width,height,rotation));
             if(!EGL14.eglSwapBuffers(display,window))throw new IllegalStateException("Portrait swap");
             presented=timestamp;for(Iterator<Pending> it=waiting.iterator();it.hasNext();){Pending p=it.next();if(p.stamp<=presented){it.remove();p.done.run();}}
             if(moving&&visible)queue();return true;
         }catch(Exception failure){android.util.Log.w("AliveClean","Portrait output",failure);dropWindow();waiting.clear();fail();return false;}
+    }
+    private void paint(int w,int h,int rotate,float dx,float dy,float sx,float sy){
+        GLES30.glViewport(0,0,w,h);
+            GLES30.glDisable(GLES30.GL_BLEND);GLES30.glDisable(GLES30.GL_DEPTH_TEST);GLES30.glDisable(GLES30.GL_SCISSOR_TEST);GLES30.glDisable(GLES30.GL_CULL_FACE);GLES30.glColorMask(true,true,true,true);
+            GLES30.glUseProgram(program);GLES30.glBindVertexArray(vao);GLES30.glActiveTexture(GLES30.GL_TEXTURE0);GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,oes);
+            GLES30.glUniformMatrix4fv(matrixAt,1,false,transform,0);GLES30.glUniform1i(rotationAt,rotate);GLES30.glUniform2f(offsetAt,dx,dy);GLES30.glUniform2f(scaleAt,sx,sy);GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP,0,4);
     }
     private void fail(){if(!errorSent){errorSent=true;Consumer<Input> callback=outputReady;if(callback!=null)main.post(()->{if(!closed)callback.accept(null);});}}
     private void dropWindow(){handler.removeCallbacks(tick);drawQueued=false;if(window!=EGL14.EGL_NO_SURFACE){EGLSurface old=window;window=EGL14.EGL_NO_SURFACE;EGL14.eglMakeCurrent(display,keep,keep,context);EGL14.eglDestroySurface(display,old);}}
@@ -132,5 +152,5 @@ final class PortraitSurface implements AutoCloseable {
             try{return method.invoke(original,args);}catch(java.lang.reflect.InvocationTargetException failure){throw failure.getCause();}
         });
     }
-    @Override public void close(){handler.post(()->{if(closed)return;closed=true;waiting.clear();try{dropWindow();if(input!=null)input.release();if(texture!=null)texture.release();if(display!=EGL14.EGL_NO_DISPLAY){if(EGL14.eglMakeCurrent(display,keep,keep,context)){GLES30.glDeleteProgram(program);GLES30.glDeleteTextures(1,new int[]{oes},0);GLES30.glDeleteBuffers(1,new int[]{buffer},0);GLES30.glDeleteVertexArrays(1,new int[]{vao},0);}EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT);EGL14.eglDestroySurface(display,keep);EGL14.eglDestroyContext(display,context);EGL14.eglTerminate(display);EGL14.eglReleaseThread();}}finally{thread.quitSafely();}});}
+    @Override public void close(){handler.post(()->{if(closed)return;closed=true;handler.removeCallbacks(paletteTask);paletteCallback=null;waiting.clear();try{dropWindow();if(input!=null)input.release();if(texture!=null)texture.release();if(display!=EGL14.EGL_NO_DISPLAY){if(EGL14.eglMakeCurrent(display,keep,keep,context)){GLES30.glDeleteProgram(program);GLES30.glDeleteTextures(1,new int[]{oes},0);GLES30.glDeleteBuffers(1,new int[]{buffer},0);GLES30.glDeleteVertexArrays(1,new int[]{vao},0);}EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT);EGL14.eglDestroySurface(display,keep);EGL14.eglDestroyContext(display,context);EGL14.eglTerminate(display);EGL14.eglReleaseThread();}}finally{thread.quitSafely();}});}
 }

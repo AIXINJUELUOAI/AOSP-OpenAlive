@@ -75,10 +75,25 @@ public class PortraitSurfaceTest {
  }
 }'''
 }
+FILES['android/app/WallpaperColors.java']='package android.app;public class WallpaperColors {public final int w,h;public WallpaperColors(int a,int b){w=a;h=b;}public static WallpaperColors fromBitmap(android.graphics.Bitmap bitmap){return new WallpaperColors(bitmap.w,bitmap.h);}}'
+FILES['android/graphics/ColorSpace.java']='package android.graphics;public class ColorSpace {public enum Named {DISPLAY_P3,SRGB}public static ColorSpace get(Named n){return new ColorSpace();}}'
+FILES['android/graphics/Bitmap.java']='package android.graphics;public class Bitmap {public enum Config {ARGB_8888}public final int w,h;Bitmap(int a,int b){w=a;h=b;}public static Bitmap createBitmap(int w,int h,Config c,boolean alpha,ColorSpace space){return new Bitmap(w,h);}public void copyPixelsFromBuffer(java.nio.Buffer b){}public void recycle(){}}'
+FILES['android/os/Handler.java']='''package android.os;public class Handler {public static final java.util.ArrayList<Runnable> delayed=new java.util.ArrayList<>();public Handler(Looper l){}public boolean post(Runnable r){r.run();return true;}public boolean postDelayed(Runnable r,long delay){delayed.add(r);return true;}public void removeCallbacks(Runnable r){delayed.removeIf(v->v==r);}public static void runDelayed(){java.util.ArrayList<Runnable> copy=new java.util.ArrayList<>(delayed);delayed.clear();for(Runnable r:copy)r.run();}}'''
+FILES['org/aliveclean/VivoColorSpace.java']=FILES['org/aliveclean/VivoColorSpace.java'].replace('static EGLSurface window','static boolean supportsDisplayP3(EGLDisplay d){return false;}static EGLSurface window')
+FILES['android/opengl/GLES30.java']=FILES['android/opengl/GLES30.java'].replace('private static int id=1;','''public static final int GL_TEXTURE_2D=30,GL_RGBA8=31,GL_RGBA=32,GL_UNSIGNED_BYTE=33,GL_COLOR_ATTACHMENT0=34,GL_FRAMEBUFFER_COMPLETE=35;public static int reads,boundFramebuffer;public static void glTexImage2D(int a,int b,int c,int w,int h,int d,int e,int f,java.nio.Buffer data){}public static void glGenFramebuffers(int n,int[] a,int i){a[i]=id++;}public static void glFramebufferTexture2D(int a,int b,int c,int d,int e){}public static int glCheckFramebufferStatus(int a){return GL_FRAMEBUFFER_COMPLETE;}public static void glReadPixels(int x,int y,int w,int h,int f,int t,java.nio.Buffer pixels){reads++;}public static void glDeleteFramebuffers(int n,int[] a,int i){}private static int id=1;''').replace('void glBindFramebuffer(int t,int f){}','void glBindFramebuffer(int t,int f){boundFramebuffer=f;}')
+FILES['org/aliveclean/PortraitSurfaceTest.java']=FILES['org/aliveclean/PortraitSurfaceTest.java'].replace('  System.out.println("PORTRAIT_SURFACE_LIFECYCLE_OK checks="+checks);','''  final int[] palettes={0};PortraitSurface home=new PortraitSurface(1200,2670);home.attach(new Surface(),1200,2670,0,input->{});
+  long stale=System.nanoTime();home.colors(10,c->{palettes[0]++;check(c.w<=256&&c.h==256);});home.scene(2,false);SystemClockNow(5000);SurfaceTexture.latest.fire(stale);check(palettes[0]==0);
+  SurfaceTexture.latest.fire(System.nanoTime());android.os.Handler.runDelayed();check(palettes[0]==1);check(GLES30.reads==1);check(GLES30.boundFramebuffer==0);
+  home.colors(10,c->palettes[0]++);SurfaceTexture.latest.fire(System.nanoTime());check(palettes[0]==1);
+  home.colors(11,c->palettes[0]++);home.scene(0,false);SystemClockNow(8000);SurfaceTexture.latest.fire(System.nanoTime());android.os.Handler.runDelayed();check(palettes[0]==1);
+  home.scene(2,false);SurfaceTexture.latest.fire(System.nanoTime());check(palettes[0]==1);SystemClockNow(10000);android.os.Handler.runDelayed();check(palettes[0]==2); // Static frames publish without continuous animation.
+  home.close();SystemClockNow(20000);android.os.Handler.runDelayed();check(palettes[0]==2);
+  System.out.println("PORTRAIT_SURFACE_LIFECYCLE_OK checks="+checks);''').replace(' static int checks,acks,failures;',' static void SystemClockNow(long t){android.os.SystemClock.now=t;}static int checks,acks,failures;')
+
 with tempfile.TemporaryDirectory(prefix='openalive-portrait-') as output:
  out=Path(output);sources=[]
  for name,text in FILES.items():
   p=out/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text,encoding='utf-8');sources.append(p)
- sources += [ROOT/'app/java/org/aliveclean'/f'{name}.java' for name in ['PortraitGeometry','PortraitSurface']]
+ sources += [ROOT/'app/java/org/aliveclean'/f'{name}.java' for name in ['FramePalette','PortraitGeometry','PortraitSurface']]
  subprocess.run([str(JAVA/('javac'+EXT)),'-encoding','UTF-8','-d',str(out/'classes'),*map(str,sources)],check=True)
  subprocess.run([str(JAVA/('java'+EXT)),'-cp',str(out/'classes'),'org.aliveclean.PortraitSurfaceTest'],check=True)

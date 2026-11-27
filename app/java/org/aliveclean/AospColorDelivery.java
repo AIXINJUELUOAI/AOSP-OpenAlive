@@ -166,7 +166,7 @@ public final class AospColorDelivery {
         WallpaperInfo info = manager.getWallpaperInfo(WallpaperManager.FLAG_SYSTEM);
         if (info == null) return -1;
         ComponentName active = info.getComponent();
-        if (!MODULE.equals(active.getPackageName())||!CleanWallpaper.class.getName().equals(active.getClassName())) return -1;
+        if (!AppliedWallpaper.supported(active)) return -1;
         return manager.getWallpaperId(WallpaperManager.FLAG_SYSTEM);
     }
 }

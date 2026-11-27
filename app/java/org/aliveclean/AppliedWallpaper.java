@@ -14,6 +14,11 @@ final class AppliedWallpaper {
         return info;
     }
 
+    // Original Xiaomi metadata opts out of the system-only ambient permission, while our native player handles AOD events itself.
+    static boolean ambient(WallpaperInfo info,boolean declared){
+        return supported(info)&&(declared||info.getComponent().getClassName().startsWith("org.aliveclean.XiaomiWallpaper$"));
+    }
+
     static boolean supported(WallpaperInfo info){
         if(info==null)return false;
         return supported(info.getComponent());

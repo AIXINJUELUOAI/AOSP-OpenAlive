@@ -421,15 +421,70 @@ public class AospClockTrackerTest {
  }
 }'''
 
+# Preview source isolation, high-resolution visible-crop decode, and private palette cache.
+FILES['android/content/SharedPreferences.java']=FILES['android/content/SharedPreferences.java'].replace('boolean commit();','Editor remove(String key);Editor clear();default void apply(){commit();}boolean commit();')
+FILES['android/content/MemoryPreferences.java']=FILES['android/content/MemoryPreferences.java'].replace('public boolean commit(){','public Editor remove(String key){next.remove(key);return this;}public Editor clear(){next.clear();return this;}public boolean commit(){')
+FILES['android/content/Context.java']=FILES['android/content/Context.java'].replace('public Context getApplicationContext(){','public Object getContentResolver(){return this;}public Context getApplicationContext(){')
+FILES['android/provider/Settings.java']='package android.provider;public class Settings {public static class Global {public static int boot=7;public static int getInt(Object r,String key,int fallback){return boot;}}}'
+FILES['android/os/Parcel.java']='''package android.os;public class Parcel {int value;public static Parcel obtain(){return new Parcel();}public void writeInt(int n){value=n;}public int readInt(){return value;}public byte[] marshall(){return java.nio.ByteBuffer.allocate(4).putInt(value).array();}public void unmarshall(byte[] bytes,int offset,int length){value=java.nio.ByteBuffer.wrap(bytes,offset,length).getInt();}public void setDataPosition(int p){}public void recycle(){}}'''
+FILES['android/util/Base64.java']='package android.util;public class Base64 {public static final int NO_WRAP=2;public static byte[] decode(String v,int flags){return java.util.Base64.getDecoder().decode(v);}public static String encodeToString(byte[] v,int flags){return java.util.Base64.getEncoder().encodeToString(v);}}'
+FILES['android/app/WallpaperColors.java']=FILES['android/app/WallpaperColors.java'].replace('public final int color;','public static class Creator {public WallpaperColors createFromParcel(android.os.Parcel p){return new WallpaperColors(p.readInt());}}public static final Creator CREATOR=new Creator();public void writeToParcel(android.os.Parcel p,int flags){p.writeInt(color);}public final int color;')
+FILES['android/graphics/Rect.java']=FILES['android/graphics/Rect.java'].replace('public int left,top,right,bottom;','public int left,top,right,bottom;public Rect(){}public Rect(int l,int t,int r,int b){set(l,t,r,b);}')
+FILES['android/graphics/ImageDecoder.java']='''package android.graphics;public class ImageDecoder {
+ public static final int ALLOCATOR_SOFTWARE=1;public static int decodedWidth,decodedHeight;public static Rect crop;public static int allocations;
+ public static class Source {int w,h;public Source(int a,int b){w=a;h=b;}}
+ public static class Size {int w,h;Size(int a,int b){w=a;h=b;}public int getWidth(){return w;}public int getHeight(){return h;}}
+ public static class Info {Size size;Info(Source s){size=new Size(s.w,s.h);}public Size getSize(){return size;}}
+ public interface OnHeaderDecodedListener {void onHeaderDecoded(ImageDecoder decoder,Info info,Source source);}
+ public static Bitmap decodeBitmap(Source source,OnHeaderDecodedListener listener)throws java.io.IOException{decodedWidth=source.w;decodedHeight=source.h;crop=null;listener.onHeaderDecoded(new ImageDecoder(),new Info(source),source);allocations++;return new Bitmap(1,1);}
+ public void setTargetSize(int w,int h){decodedWidth=w;decodedHeight=h;}public void setCrop(Rect r){crop=r;}public void setAllocator(int a){}
+}'''
+FILES['org/aliveclean/ScenePreviewPhotoPaletteTest.java']='''package org.aliveclean;
+import android.content.*;import android.graphics.*;import android.app.WallpaperColors;import android.os.*;
+public class ScenePreviewPhotoPaletteTest {
+ static int checks;static void check(boolean value){checks++;if(!value)throw new AssertionError("preview/photo "+checks);}static void near(int actual,int expected){check(Math.abs(actual-expected)<=2);}
+ public static void main(String[] args)throws Exception{
+  Context c=new Context();c.getSharedPreferences(SceneOptions.DRAFT,0).edit().putInt("cosmic",201).commit();SystemClock.now=10000;
+  check(SystemPreview.source(c,true).equals(SceneOptions.APPLIED));SystemPreview.begin(c);check(SystemPreview.source(c,true).equals(SystemPreview.NAME));
+  c.getSharedPreferences(SceneOptions.DRAFT,0).edit().putInt("cosmic",15).commit();check(c.getSharedPreferences(SystemPreview.NAME,0).getInt("cosmic",0)==201); // Lease is an immutable application preview.
+  check(SystemPreview.source(c,false).equals(SceneOptions.APPLIED));SystemPreview.end(c);check(SystemPreview.source(c,true).equals(SceneOptions.APPLIED));
+  SystemPreview.begin(c);SystemClock.now+=120000;check(SystemPreview.source(c,true).equals(SceneOptions.APPLIED));SystemPreview.begin(c);android.provider.Settings.Global.boot++;check(SystemPreview.source(c,true).equals(SceneOptions.APPLIED));
+  SystemPreview.begin(c);c.user.unlocked=false;check(SystemPreview.source(c,true).equals(SceneOptions.APPLIED));c.user.unlocked=true;
+  PhotoDecode.crop(new ImageDecoder.Source(6000,4000),1200,2670,8192);near(ImageDecoder.crop.right-ImageDecoder.crop.left,1200);near(ImageDecoder.crop.bottom-ImageDecoder.crop.top,2670);
+  PhotoDecode.crop(new ImageDecoder.Source(4000,6000),1200,2670,8192);near(ImageDecoder.crop.right-ImageDecoder.crop.left,1200);near(ImageDecoder.crop.bottom-ImageDecoder.crop.top,2670);
+  PhotoDecode.crop(new ImageDecoder.Source(6000,4000),1200,2670,2048);check(ImageDecoder.crop.bottom-ImageDecoder.crop.top<=2048);
+  PhotoDecode.crop(new ImageDecoder.Source(800,600),1200,2670,8192);check(ImageDecoder.decodedWidth<=800&&ImageDecoder.decodedHeight<=600);
+  int[] fit=PhotoDecode.fit(6000,4000,4096);check(fit[0]<=4096&&fit[1]<=4096);check((long)fit[0]*fit[1]<=8_010_000L);
+  fit=PhotoDecode.fit(400,200,4096);check(fit[0]==400&&fit[1]==200);
+  int allocated=ImageDecoder.allocations;try{PhotoDecode.crop(new ImageDecoder.Source(32768,32768),1200,2670,8192);throw new AssertionError("oversize");}catch(IllegalArgumentException expected){check(ImageDecoder.allocations==allocated);}
+  WallpaperPaletteCache.save(c,"clean:1",new WallpaperColors(42));check(WallpaperPaletteCache.load(c,"clean:1").color==42);check(WallpaperPaletteCache.load(c,"clean:2")==null);
+  for(String family:new String[]{"Earth","Moon","Mars","Saturn","Geometry","Snowmountain"}){WallpaperPaletteCache.save(c,"xiaomi:"+family+":0:32",new WallpaperColors(77));check(WallpaperPaletteCache.load(c,"xiaomi:"+family+":0:32").color==77);}
+  check(WallpaperPaletteCache.load(c,"clean:1").color==42);c.user.unlocked=false;check(WallpaperPaletteCache.load(c,"clean:1").color==42);c.user.unlocked=true;
+  check(WallpaperPaletteCache.load(new Context(),"clean:1")==null);Build.VERSION.SDK_INT++;check(WallpaperPaletteCache.load(c,"clean:1")==null);Build.VERSION.SDK_INT--;
+  c.createDeviceProtectedStorageContext().getSharedPreferences("wallpaper.palette.clean",0).edit().putString("clean:1","***not-base64***").commit();check(WallpaperPaletteCache.load(c,"clean:1")==null);
+  System.out.println("SYSTEM_PREVIEW_PHOTO_PALETTE_OK checks="+checks);
+ }
+}'''
+FILES['org/aliveclean/AospColorDeliveryTest.java']=FILES['org/aliveclean/AospColorDeliveryTest.java'].replace('  System.out.println("AOSP_COLOR_DELIVERY_OK checks="+checks);','''  for(String family:new String[]{"Earth","Moon","Mars","Saturn","Geometry","Snowmountain"}){context.wallpaper.info=new WallpaperInfo(new ComponentName("org.aliveclean","org.aliveclean.XiaomiWallpaper$"+family));arm();check(callback(colors,1,0,false));check(!theme.mAcceptColorEvents);}
+  context.wallpaper.info=new WallpaperInfo(new ComponentName("org.aliveclean","org.aliveclean.XiaomiWallpaper$Unknown"));arm();check(!callback(colors,1,0,false));
+  System.out.println("AOSP_COLOR_DELIVERY_OK checks="+checks);''')
+
+FILES['android/util/Log.java']='package android.util;public class Log {public static int w(String tag,String text,Throwable error){return 0;}}'
+
+
+FILES['org/aliveclean/AospSystemUi.java']=FILES['org/aliveclean/AospSystemUi.java'].replace('boolean own=true;','boolean own=true,ambientOwn;Object ambientToken(Object repo){return own||ambientOwn?repo:null;}')
+FILES['org/aliveclean/AospDozeBlurTest.java']=FILES['org/aliveclean/AospDozeBlurTest.java'].replace('access.own=true;depth.prevDozeAmount=0;','access.ambientOwn=true;check(access.token(new Object())==null);check(value()==0f);access.ambientOwn=false;access.own=true;depth.prevDozeAmount=0;')
+FILES['org/aliveclean/AospColorDeliveryTest.java']=FILES['org/aliveclean/AospColorDeliveryTest.java'].replace('family));arm();check(callback','family));check(AppliedWallpaper.ambient(context.wallpaper.info,false));arm();check(callback')
+
 sources=[]
 for name,text in FILES.items():
  p=OUT/'src'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text,encoding='utf-8');sources.append(p)
-for name in ['AodRegion','AospClockTracker','AppliedWallpaper','AospAmbientAccess','AospDozeBlur','AospVisualContent','AospColorDelivery','PhotoPalette','PhotoViewport','AppliedSceneStore','AospScenePolicy','WallpaperMotion','WallpaperTransitionTime','CosmicMotion']:sources.append(ROOT/'app/java/org/aliveclean'/(name+'.java'))
+for name in ['SystemPreview','WallpaperPaletteCache','PhotoDecode','AodRegion','AospClockTracker','AppliedWallpaper','AospAmbientAccess','AospDozeBlur','AospVisualContent','AospColorDelivery','PhotoPalette','PhotoViewport','AppliedSceneStore','AospScenePolicy','WallpaperMotion','WallpaperTransitionTime','CosmicMotion']:sources.append(ROOT/'app/java/org/aliveclean'/(name+'.java'))
 classes=OUT/'classes';classes.mkdir(exist_ok=True)
 subprocess.run([str(JDK/('javac'+EXE)),'-encoding','UTF-8','-source','8','-target','8','-d',str(classes),*map(str,sources)],check=True)
 subprocess.run([str(JDK/('java'+EXE)),'-cp',str(classes),'org.aliveclean.AospBindingTest'],check=True)
 
-for test in ['AospClockTrackerTest','AospDozeBlurTest','AospVisualContentTest','AospColorDeliveryTest','PhotoPaletteTest','AppliedSceneStoreTest']:
+for test in ['ScenePreviewPhotoPaletteTest','AospClockTrackerTest','AospDozeBlurTest','AospVisualContentTest','AospColorDeliveryTest','PhotoPaletteTest','AppliedSceneStoreTest']:
  subprocess.run([str(JDK/('java'+EXE)),'-cp',str(classes),'org.aliveclean.'+test],check=True)
 
 subprocess.run([str(JDK/('java'+EXE)),'-Dwhite.fixture='+str(_white),'-cp',str(classes),'org.aliveclean.WhiteAmbientPositionTest'],check=True)

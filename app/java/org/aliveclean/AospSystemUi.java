@@ -45,6 +45,11 @@ final class AospSystemUi {
             }catch(Exception ignored){}}
             return false;
         }
+        Object ambientToken(Object repository){
+            try{Gate g;synchronized(gates){g=gates.get(repository);}if(g==null)return null;MatchToken m=g.clockMatch;
+                return m!=null&&m.uid/100000==android.os.Process.myUid()/100000&&current.invoke(g.selected)==m.user&&status.get(m.user)==complete&&(!lockIsState||current.invoke(g.lock)==m.lock)&&current.invoke(g.home)==m.home?m:null;
+            }catch(Exception unknown){return null;}
+        }
         public int uid(Object repository){MatchToken token=(MatchToken)token(repository);return token==null?-1:token.uid;}
         public Object token(Object repository){try{Gate g;synchronized(gates){g=gates.get(repository);}if(g==null)return null;MatchToken m=g.match;return m!=null&&current.invoke(g.selected)==m.user&&status.get(m.user)==complete&&(!lockIsState||current.invoke(g.lock)==m.lock)&&current.invoke(g.home)==m.home?m:null;}catch(Exception e){return null;}}
 
@@ -151,7 +156,7 @@ final class AospSystemUi {
                             which=WallpaperManager.FLAG_SYSTEM;actualId=(Integer)getId.invoke(wallpaper,which,user);
                             actual=(WallpaperInfo)getInfo.invoke(wallpaper,which,user);
                         }
-                        boolean own=actualId>0&&AppliedWallpaper.supported(actual)&&(Boolean)supports.invoke(actual)
+                        boolean own=actualId>0&&AppliedWallpaper.ambient(actual,(Boolean)supports.invoke(actual))
                             &&(Integer)getId.invoke(wallpaper,which,user)==actualId
                             &&(Integer)getId.invoke(wallpaper,WallpaperManager.FLAG_LOCK,user)==lockId
                             &&setting(secure,user,"doze_always_on")==1

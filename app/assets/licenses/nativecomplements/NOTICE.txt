@@ -6,3 +6,4 @@ a native wallpaper application Activity, authenticated sleep/wake frame handoff,
 selected-wallpaper doze blur projection, and authenticated manual palette delivery.
 
 Direct Boot applied-scene publication follows NativeComplements revision 320a35c.
+Visible-crop high-resolution photo decoding follows NativeComplements revision 134c743.

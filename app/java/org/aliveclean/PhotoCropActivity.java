@@ -43,8 +43,8 @@ public final class PhotoCropActivity extends Activity {
         TextView reset=button("复位",false);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(dp(86),dp(38));rp.gravity=Gravity.CENTER;rp.bottomMargin=dp(18);root.addView(reset,rp);reset.setOnClickListener(v->{if(!saving){viewport.reset();cropView.invalidate();}});
         new Thread(()->{try{
             Bitmap decoded=ImageDecoder.decodeBitmap(ImageDecoder.createSource(new File(getFilesDir(),source)),(decoder,info,input)->{
-                int w=info.getSize().getWidth(),h=info.getSize().getHeight();float scale=Math.min(1,2048f/Math.max(w,h));
-                decoder.setTargetSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                int[] size=PhotoDecode.fit(info.getSize().getWidth(),info.getSize().getHeight(),PhotoDecode.MAX_EDGE);
+                    decoder.setTargetSize(size[0],size[1]);decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
             });
             runOnUiThread(()->{if(isDestroyed()||isFinishing()){decoded.recycle();return;}bitmap=decoded;viewport.dimensions(bitmap.getWidth(),bitmap.getHeight(),screenWidth,screenHeight);done.setEnabled(true);cropView.invalidate();});
         }catch(Exception e){runOnUiThread(()->{if(!isDestroyed()){Toast.makeText(this,"无法读取照片："+e.getMessage(),Toast.LENGTH_LONG).show();finish();}});}},"PhotoCropDecode").start();
@@ -96,7 +96,7 @@ public final class PhotoCropActivity extends Activity {
         Bitmap decoded=ImageDecoder.decodeBitmap(ImageDecoder.createSource(input),(decoder,info,source)->{
             int w=info.getSize().getWidth(),h=info.getSize().getHeight();
             float scale=Math.min(1,Math.max(outWidth/(w*width),outHeight/(h*height)));
-            scale=Math.min(scale,8192f/Math.max(w,h));
+            scale=Math.min(scale,Math.min(PhotoDecode.MAX_EDGE/Math.max(w*width,h*height),(float)Math.sqrt(PhotoDecode.MAX_PIXELS/((double)w*width*h*height))));
             int tw=Math.max(1,Math.round(w*scale)),th=Math.max(1,Math.round(h*scale));
             decoder.setTargetSize(tw,th);
             int l=Math.max(0,Math.min(tw-1,Math.round(left*tw))),t=Math.max(0,Math.min(th-1,Math.round(top*th)));

@@ -30,7 +30,7 @@ final class RenderLoop {
     private long lastReportedColorRevision=-1;
     void onColors(BiConsumer<SceneOptions,WallpaperColors> listener){colorListener=listener;}
     private void sampleColors(Bitmap bitmap){
-        if(preview||colorListener==null)return;
+        if(preview||colorListener==null||output!=null)return;
         pendingColors=null;
         try{pendingColors=PhotoPalette.colors(bitmap,width,height);}catch(RuntimeException unavailable){Log.w("AliveClean","Wallpaper colors unavailable",unavailable);}
     }
@@ -107,7 +107,8 @@ final class RenderLoop {
     private boolean cropQueued,cropFinal;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener changes=(p,key)->reload();
     RenderLoop(Context context){this(context,SceneOptions.APPLIED);}
-    RenderLoop(Context context,String name){preview=SceneOptions.DRAFT.equals(name);this.context=preview?context.getApplicationContext():AppliedSceneStore.runtime(context);aosp=!RootBridge.colorOs(context);preferences=this.context.getSharedPreferences(name,0);thread.start();handler=new Handler(thread.getLooper());preferences.registerOnSharedPreferenceChangeListener(changes);}
+    RenderLoop(Context context,String name){this(context,name,!SceneOptions.APPLIED.equals(name));}
+    RenderLoop(Context context,String name,boolean preview){this.preview=preview;this.context=SceneOptions.APPLIED.equals(name)?AppliedSceneStore.runtime(context):context.getApplicationContext();aosp=!RootBridge.colorOs(context);preferences=this.context.getSharedPreferences(name,0);thread.start();handler=new Handler(thread.getLooper());preferences.registerOnSharedPreferenceChangeListener(changes);}
     void attach(Surface surface,int w,int h){handler.post(()->{release();if(!surface.isValid()||w<1||h<1)return;try{attachedSurface=surface;width=w;height=h;if(!preview&&!AppliedSceneStore.ready(context))return;init(surface,w,h);schedule();}catch(Exception e){Log.e("AliveClean","Renderer initialization failed",e);release();}});}
     void touch(int action,float x,float y){handler.post(()->{if(vivo!=null)vivo.touch(action,x,y);if(cosmic!=null&&action==0){cosmic.interaction();schedule();}});}
     void vivoDarkWallpaper(boolean dark){handler.post(()->{vivoDarkWallpaper=dark;if(vivo!=null){vivo.darkWallpaper(dark,renderingVisible());schedule();}});}
@@ -223,7 +224,8 @@ final class RenderLoop {
         SceneOptions options=new SceneOptions(preferences);
         if(cosmic instanceof StereoRenderer&&renderedOptions!=null&&options.cosmic==renderedOptions.cosmic&&options.cosmicKeepLock==renderedOptions.cosmicKeepLock){
             ((StereoRenderer)cosmic).configure(options.stereoSensitivity,options.stereoAodAnimation);
-            renderedOptions=options;stereoAodAnimation=options.stereoAodAnimation;updateCosmicLifecycle();schedule();return;
+            renderedOptions=options;stereoAodAnimation=options.stereoAodAnimation;
+        if(output!=null&&!preview)output.colors(options.revision,value->{if(colorListener!=null)colorListener.accept(options,value);});updateCosmicLifecycle();schedule();return;
         }
         if(vivo!=null&&vivo.updateSensitivity(options.vivo))return;
         if(vivo!=null||options.vivo!=null){Surface surface=attachedSurface;release();if(surface!=null&&surface.isValid()){init(surface,width,height);schedule();}return;}
@@ -282,7 +284,7 @@ final class RenderLoop {
             PhotoStyle style=PhotoStyle.get(options.aod);
             frameMotion=new FrameMotion(width,height,mode,options.pairedFrame(),style);
             if(options.pairedFrame()){
-                auxiliary[5]=loadPhoto(options.framePhoto,false);
+                auxiliary[5]=loadPhoto(options.framePhoto,false,false);
                 NativeScene.texture(scene,5,auxiliary[5],homeWidth,homeHeight);
                 NativeScene.frameCrop(scene,options.frameX,options.frameY,options.frameSize,options.frameAngle);
             }
@@ -328,9 +330,10 @@ final class RenderLoop {
         try(InputStream in=context.getAssets().open("shader/photo/aod/lensPhoto/lens_decorator.png")){Bitmap b=BitmapFactory.decodeStream(in);if(b==null)throw new IOException("Invalid decorator");decorator=upload(b);b.recycle();}
         createScene(options);{if(Diagnostics.TRACE)Log.i("AliveClean","GLES3 scene ready "+w+"x"+h);}
     }
-    private int loadPhoto(String name,boolean primary){
+    private int loadPhoto(String name,boolean primary){return loadPhoto(name,primary,true);}
+    private int loadPhoto(String name,boolean primary,boolean crop){
         File file=new File(context.getFilesDir(),name);Bitmap bitmap=null;
-        if(file.exists())try{android.graphics.ImageDecoder.Source source=android.graphics.ImageDecoder.createSource(file);bitmap=android.graphics.ImageDecoder.decodeBitmap(source,(decoder,info,s)->{int w=info.getSize().getWidth(),h=info.getSize().getHeight();float ratio=Math.min(1f,2048f/Math.max(w,h));decoder.setTargetSize(Math.max(1,(int)(w*ratio)),Math.max(1,(int)(h*ratio)));decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);});}catch(IOException e){Log.e("AliveClean","Photo decode failed",e);}
+        if(file.exists())try{int[] limit=new int[1];GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE,limit,0);int edge=limit[0]>0?limit[0]:2048;ImageDecoder.Source source=ImageDecoder.createSource(file);bitmap=crop?PhotoDecode.crop(source,width,height,edge):PhotoDecode.fit(source,edge);}catch(IOException|RuntimeException e){Log.e("AliveClean","Photo decode failed",e);}
         if(bitmap==null){bitmap=Bitmap.createBitmap(720,1440,Bitmap.Config.ARGB_8888);Canvas canvas=new Canvas(bitmap);Paint p=new Paint(3);p.setShader(new LinearGradient(0,0,720,1440,new int[]{0xff183955,0xffce865c,0xff5b526e},null,Shader.TileMode.CLAMP));canvas.drawRect(0,0,720,1440,p);p.setShader(null);p.setColor(0xffe6b282);canvas.drawCircle(490,480,230,p);p.setColor(0xff254452);canvas.drawOval(-220,800,930,1880,p);}
         if(primary)aspect=(float)bitmap.getWidth()/bitmap.getHeight();else{homeWidth=bitmap.getWidth();homeHeight=bitmap.getHeight();}sampleColors(bitmap);int id=upload(bitmap);bitmap.recycle();return id;
     }

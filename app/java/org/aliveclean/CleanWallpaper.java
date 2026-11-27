@@ -18,24 +18,25 @@ public final class CleanWallpaper extends WallpaperService {
         boolean hasSurface;
 
         private WallpaperColors colors,pendingColors;
+        private long colorsRevision=-1;
         private boolean destroyed;
         private long pendingColorRevision=-1;
         @Override public WallpaperColors onComputeColors(){return colors;}
         private boolean current(SceneOptions snapshot){return !destroyed&&snapshot.revision==AppliedSceneStore.preferences(CleanWallpaper.this).getLong("applied_revision",0);}
         private void publishColors(SceneOptions snapshot,WallpaperColors value){
             if(isPreview()||!current(snapshot))return;
-            if(value.equals(colors)){pendingColors=null;return;}
+            if(value.equals(colors)){pendingColors=null;if(colorsRevision!=snapshot.revision){colorsRevision=snapshot.revision;WallpaperPaletteCache.save(CleanWallpaper.this,"clean:"+snapshot.revision,value);}return;}
             if(snapshot.revision==pendingColorRevision&&value.equals(pendingColors))return;
-            pendingColors=value;pendingColorRevision=snapshot.revision;
+            final boolean first=colors==null||colorsRevision!=snapshot.revision;pendingColors=value;pendingColorRevision=snapshot.revision;
             Runnable notify=()->{
                 if(!current(snapshot)||pendingColors!=value||pendingColorRevision!=snapshot.revision)return;
-                pendingColors=null;if(!value.equals(colors)){colors=value;notifyColorsChanged();}
+                pendingColors=null;if(!value.equals(colors)){colors=value;colorsRevision=snapshot.revision;WallpaperPaletteCache.save(CleanWallpaper.this,"clean:"+snapshot.revision,value);notifyColorsChanged();}
             };
             android.view.Display display=engineDisplay();
-            if(aosp&&wallpaperVisible&&engineDisplayId()==0&&display!=null&&display.getState()==android.view.Display.STATE_ON
+            if(aosp&&(wallpaperVisible||first)&&engineDisplayId()==0&&display!=null&&display.getState()==android.view.Display.STATE_ON
                 &&(getWallpaperFlags()&WallpaperManager.FLAG_SYSTEM)!=0
                 &&getSystemService(android.os.PowerManager.class).isInteractive()&&!getSystemService(KeyguardManager.class).isKeyguardLocked()
-                &&AospColorDelivery.consumeManual(snapshot))AospColorDelivery.beforeNotify(CleanWallpaper.this,platformHandler,value,notify);
+                &&(first||AospColorDelivery.consumeManual(snapshot)))AospColorDelivery.beforeNotify(CleanWallpaper.this,platformHandler,value,notify);
             else notify.run();
         }
         boolean ambient;
@@ -106,8 +107,9 @@ public final class CleanWallpaper extends WallpaperService {
             if(next>=0&&next<=2)scene(next,intent.getBooleanExtra("animate",true),intent.getLongExtra("time",android.os.SystemClock.uptimeMillis()),intent.getIntExtra("phase",0),intent.getLongExtra("clock_wake",0),intent.getFloatExtra("vivo_night_level",Float.NaN),intent.getFloatExtra("vivo_aod_mask",Float.NaN));
         }};
         @Override public void onCreate(SurfaceHolder holder){
-            super.onCreate(holder);if(!isPreview())new Thread(()->{try{AppliedSceneStore.prepare(CleanWallpaper.this);}catch(java.io.IOException failure){android.util.Log.w("AliveClean","Boot scene unavailable",failure);}},"AliveScenePrepare").start();
-            aosp=!RootBridge.colorOs(CleanWallpaper.this);renderer=new RenderLoop(CleanWallpaper.this,isPreview()?SceneOptions.DRAFT:SceneOptions.APPLIED);
+            super.onCreate(holder);new Thread(()->{try{AppliedSceneStore.prepare(CleanWallpaper.this);}catch(java.io.IOException failure){android.util.Log.w("AliveClean","Boot scene unavailable",failure);}},"AliveScenePrepare").start();
+            aosp=!RootBridge.colorOs(CleanWallpaper.this);renderer=new RenderLoop(CleanWallpaper.this,SystemPreview.source(CleanWallpaper.this,isPreview()),isPreview());
+            SceneOptions applied=new SceneOptions(AppliedSceneStore.preferences(CleanWallpaper.this));colorsRevision=applied.revision;colors=WallpaperPaletteCache.load(CleanWallpaper.this,"clean:"+applied.revision);
             renderer.onColors((snapshot,value)->platformHandler.post(()->publishColors(snapshot,value)));
             android.view.Display initialDisplay=engineDisplay();
             if(!isPreview()&&initialDisplay!=null&&initialDisplay.getDisplayId()==0){android.view.Display.Mode m=initialDisplay.getMode();if(m.getPhysicalWidth()<m.getPhysicalHeight()){android.graphics.Point p=new android.graphics.Point();initialDisplay.getRealSize(p);portrait=new PortraitSurface(p.x,p.y);renderer.presentedBy(portrait);}}

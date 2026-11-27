@@ -24,7 +24,7 @@ public class XiaomiWallpaper extends WallpaperService implements DisplayManager.
     private final Messenger client=new Messenger(new Handler(Looper.getMainLooper(),m->{
         if(m.sendingUid!=android.os.Process.myUid())return true;Bundle b=m.getData();
         if(m.what==1){int next=b.getInt("mode",-1);boolean changed=scenes.accept(next,b.getLong("time"),b.getInt("phase"));if(changed){ambient=next==0;setMode(next,!b.getBoolean("animate",true));}refresh();}
-        else if(m.what==2&&pack!=null&&pack.id.equals(b.getString("family"))){land=b.getInt("land");send("Land_"+land);}
+        else if(m.what==2&&pack!=null&&pack.id.equals(b.getString("family"))){land=b.getInt("land");send("Land_"+land);if(owner!=null)owner.requestColors();}
         else if(m.what==3){backdropCovered=false;scenes.disconnect();updateMode(false);refresh();}
         else if(m.what==4){desktopAmplitude=b.getInt("amplitude");desktopResponsiveness=b.getInt("responsiveness");offsetGeneration++;sendOffset();}
         else if(m.what==5){backdropCovered=b.getBoolean("covered");refresh();}return true;
@@ -62,7 +62,7 @@ public class XiaomiWallpaper extends WallpaperService implements DisplayManager.
         boolean show=canRun();player.running(show);
         player.send((getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES?"Night":"Day");
         player.initialize(land,owner.isPreview());
-        player.whenReady(()->{if(destroyed||owner==null||!owner.surface)return;ready=true;updateMode(true);sendOffset();refresh();});
+        player.whenReady(()->{if(destroyed||owner==null||!owner.surface)return;ready=true;updateMode(true);owner.requestColors();sendOffset();refresh();});
     }catch(Exception e){failure(e);}}
     private void send(String event){if(player!=null&&ready)try{player.send(event);}catch(Exception e){failure(e);}}
     private void updateMode(boolean force){if(owner==null)return;int next=owner.isPreview()?1:scenes.fallback(ambient,getSystemService(KeyguardManager.class).isKeyguardLocked());setMode(next,force);}
@@ -112,12 +112,27 @@ public class XiaomiWallpaper extends WallpaperService implements DisplayManager.
         for(SceneEngine e:engines){Display d=e.display();out.println("  owner="+(e==owner)+" preview="+e.isPreview()+" surface="+e.surface+" visible="+e.visible+" display="+(d==null?-1:d.getState())+" offset="+e.offset);}
     }
     public void onDisplayAdded(int id){refresh();}public void onDisplayRemoved(int id){refresh();}public void onDisplayChanged(int id){for(SceneEngine engine:engines)if(engine.portrait!=null&&engine.display()!=null&&engine.display().getDisplayId()==id)engine.portrait.rotation(engine.display().getRotation());updateMode(false);refresh();}
-    @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);send((c.uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES?"Night":"Day");}
+    @Override public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);if(owner!=null)owner.requestColors();send((c.uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES?"Night":"Day");}
     final class SceneEngine extends Engine {
         boolean surface,visible;float offset=-1;
         PortraitSurface portrait;PortraitSurface.Input input;SurfaceHolder renderedHolder;int generation;
         BroadcastReceiver layoutReceiver,colorLayout;
         final AmbientAnchor anchor=new AmbientAnchor();
+        android.app.WallpaperColors colors;
+        String paletteKey,colorsKey;
+        @Override public android.app.WallpaperColors onComputeColors(){return colors;}
+        void publishColors(String key,android.app.WallpaperColors value){
+            if(destroyed||!engines.contains(this)||!key.equals(paletteKey)||value.equals(colors)&&key.equals(colorsKey))return;
+            boolean first=colors==null||!key.equals(colorsKey);colors=value;colorsKey=key;WallpaperPaletteCache.save(XiaomiWallpaper.this,key,value);
+            Runnable notify=()->{if(!destroyed&&engines.contains(this)&&key.equals(paletteKey))notifyColorsChanged();};
+            if(first&&(getWallpaperFlags()&android.app.WallpaperManager.FLAG_SYSTEM)!=0&&getSystemService(PowerManager.class).isInteractive()&&!getSystemService(KeyguardManager.class).isKeyguardLocked()&&!RootBridge.colorOs(XiaomiWallpaper.this))AospColorDelivery.beforeNotify(XiaomiWallpaper.this,main,value,notify);else notify.run();
+        }
+        void requestColors(){
+            if(portrait==null||pack==null||isPreview())return;
+            String key="xiaomi:"+pack.id+":"+land+":"+(getResources().getConfiguration().uiMode&48);paletteKey=key;
+            android.app.WallpaperColors cached=WallpaperPaletteCache.load(XiaomiWallpaper.this,key);if(cached!=null)publishColors(key,cached);
+            portrait.colors(key.hashCode(),value->main.post(()->publishColors(key,value)));
+        }
         SurfaceHolder renderHolder(){return renderedHolder==null?getSurfaceHolder():renderedHolder;}
         void region(AodRegion area){if(input!=null&&anchor.update(area,0,input.width,input.height))portrait.offset(anchor.sceneX(),anchor.sceneY());}
 
